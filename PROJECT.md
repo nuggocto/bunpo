@@ -383,6 +383,14 @@ Focus on practical improvements driven by real CI usage:
   (GitHub Actions, GitLab CI, Woodpecker CI, Forgejo/Gitea Actions, Buildkite,
   etc.) while keeping explicit flags as overrides, and publish tested workflow
   guides for those CI systems alongside the GitHub Actions guides.
+- Give each run an ID, taken from the same CI environment variables (an
+  explicit flag overrides it), that `split` writes into the manifest and
+  `record` carries into the run report. `verify` and `merge` reject files from
+  another run, and `merge` refuses a run it has already merged. This closes
+  three ways an earlier report can still count today: a `merge` interrupted
+  between saving `timings.json` and deleting the reports, leftover files from
+  a failed run in a reused directory, and re-running a final job that already
+  saved its timings.
 - Emit concise Markdown summaries (`$GITHUB_STEP_SUMMARY`) and local flaky-test /
   slowest-file reports from `timings.json` and queue attempt history.
 - Go support, where the unit is a package rather than a file.
