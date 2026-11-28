@@ -18,10 +18,12 @@ const ui = {
   tests: [],
   nextCursor: null,
   testsPages: 0,
+  testsLoadingCursor: null,
   filterSeq: 0,
   tlTests: [],
   tlCursor: null,
   tlPages: 0,
+  tlLoadingCursor: null,
   leaseID: null,
   announced: "",
 };
@@ -32,10 +34,27 @@ function resetBuildState() {
   ui.tests = [];
   ui.nextCursor = null;
   ui.testsPages = 0;
+  ui.testsLoadingCursor = null;
   ui.tlTests = [];
   ui.tlCursor = null;
   ui.tlPages = 0;
+  ui.tlLoadingCursor = null;
   ui.leaseID = null;
+}
+
+function clearBuildPanels() {
+  for (const id of [
+    "build-verdict-slot", "build-summary", "conflicts-list",
+    "timeline-wrap", "lease-detail", "slowest-tbody", "tests-list",
+  ]) {
+    $(id).replaceChildren();
+  }
+  $("conflicts-panel").hidden = true;
+  $("lease-detail").hidden = true;
+  $("slowest-empty").hidden = true;
+  $("load-more-btn").hidden = true;
+  $("timeline-meta").textContent = "";
+  $("tests-meta").textContent = "";
 }
 
 async function apiFetch(path) {
@@ -139,10 +158,8 @@ function signOut(message) {
   try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore storage errors */ }
   ui.buildID = null;
   resetBuildState();
-  for (const id of ["builds-tbody", "build-summary", "conflicts-list", "timeline-wrap", "lease-detail", "slowest-tbody", "tests-list"]) {
-    $(id).replaceChildren();
-  }
-  $("lease-detail").hidden = true;
+  clearBuildPanels();
+  $("builds-tbody").replaceChildren();
   $("token-input").value = "";
   showView("auth");
   showError(message || "");
@@ -213,7 +230,7 @@ async function loadBuilds(gen) {
 
 async function loadBuild(buildID, gen) {
   resetBuildState();
-  $("lease-detail").hidden = true;
+  clearBuildPanels();
   $("build-heading").textContent = buildID;
   $("timeline-legend").replaceChildren(
     ...["passed", "failed", "error", "expired", "leased", "skipped"].map((k) => badge(k)),
@@ -336,9 +353,13 @@ function renderBuildSummary(st) {
 
 async function loadNextTimelinePage() {
   if (!ui.buildID || ui.tlCursor === null) return;
+  const cursor = ui.tlCursor;
+  if (ui.tlLoadingCursor === cursor) return;
+  ui.tlLoadingCursor = cursor;
   const gen = loader.current();
-  const res = await loader.fetch(`/api/v1/builds/${encodeURIComponent(ui.buildID)}/tests?cursor=${ui.tlCursor}&limit=${PAGE_LIMIT}`, gen);
-  if (res.stale) return;
+  const res = await loader.fetch(`/api/v1/builds/${encodeURIComponent(ui.buildID)}/tests?cursor=${cursor}&limit=${PAGE_LIMIT}`, gen);
+  if (ui.tlLoadingCursor === cursor) ui.tlLoadingCursor = null;
+  if (res.stale || cursor !== ui.tlCursor) return;
   if (!res.ok) return handleFetchError(res.error, false);
   ui.tlTests = ui.tlTests.concat(res.value.tests || []);
   ui.tlCursor = res.value.next_cursor ?? null;
@@ -468,10 +489,15 @@ async function loadTestsPage(reset) {
   if (!ui.buildID) return;
   const cursor = reset ? 0 : ui.nextCursor;
   if (cursor === null) return;
+  if (!reset && ui.testsLoadingCursor === cursor) return;
+  if (reset) ui.testsLoadingCursor = null;
+  else ui.testsLoadingCursor = cursor;
   const gen = loader.current();
   const seq = reset ? ++ui.filterSeq : ui.filterSeq;
   const res = await loader.fetch(`/api/v1/builds/${encodeURIComponent(ui.buildID)}/tests?${testsQuery(cursor)}`, gen);
+  if (!reset && seq === ui.filterSeq && ui.testsLoadingCursor === cursor) ui.testsLoadingCursor = null;
   if (res.stale || seq !== ui.filterSeq) return;
+  if (!reset && cursor !== ui.nextCursor) return;
   if (!res.ok) return handleFetchError(res.error, false);
   ui.tests = reset ? res.value.tests || [] : ui.tests.concat(res.value.tests || []);
   ui.nextCursor = res.value.next_cursor ?? null;
