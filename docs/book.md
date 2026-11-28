@@ -162,8 +162,7 @@ flowchart LR
 - **build** runs `scripts/build-release.sh`, the same 12-binary build a tag runs.
 - **action** installs `bunpo` through `action.yml` on Linux, macOS and
   Windows (checking `bunpo-server` is not installed by the Action) and runs
-  `TestSmokeBinary` in `cmd/bunpo-server` (with `BUNPO_SMOKE_SERVER`) against
-  `bunpo-server` on all three OSes.
+  `scripts/smoke-server.sh` against `bunpo-server` on all three OSes.
   `BUNPO_RELEASE_DIR` points the installer at the build instead of a release.
 - **dogfood** is how Linux tests run: Bunpō splits its own test packages
   across two machines with `scripts/dogfood.sh`. Each Go package with tests
@@ -203,8 +202,7 @@ Pushing a tag such as `v0.0.3` runs `.github/workflows/release.yml`:
 4. It installs the published release through `action.yml` on Linux, macOS
    and Windows, checks that `bunpo version` reports the tag and that
    `bunpo-server` is not on `PATH`, then downloads `bunpo-server-<os>-<arch>`,
-   verifies it against `SHA256SUMS`, and runs `TestSmokeBinary` in
-   `cmd/bunpo-server` against it.
+   verifies it against `SHA256SUMS`, and runs `scripts/smoke-server.sh`.
 5. Only then does it promote a stable tag out of prerelease and move the major
    tag, `v0`, to the release, so `uses: nuggocto/bunpo@v0` follows the newest
    `v0.x.y` that installs everywhere. A prerelease such as `v0.0.3-rc.1` stays

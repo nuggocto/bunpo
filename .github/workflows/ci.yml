@@ -119,10 +119,6 @@ jobs:
             exit 1
           fi
           printf 'tests/a.py\ntests/b.py\n' | bunpo split --dir "$RUNNER_TEMP/smoke" --index 0 --total 2
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
       - name: smoke test bunpo-server and dashboard
         env:
           RUNNER_OS_NAME: ${{ runner.os }}
@@ -139,8 +135,7 @@ jobs:
           esac
           ext=""
           [ "$os" = windows ] && ext=.exe
-          BUNPO_SMOKE_SERVER="$GITHUB_WORKSPACE/dist/bunpo-server-$os-$arch$ext" \
-            go test -count=1 -run '^TestSmokeBinary$' ./cmd/bunpo-server
+          scripts/smoke-server.sh "dist/bunpo-server-$os-$arch$ext"
 
   # Bunpō splits its own test packages across two machines. Timings come from
   # the cache that shrek saves.
