@@ -72,6 +72,10 @@ jobs:
             exit 1
           fi
           printf 'tests/a.py\ntests/b.py\n' | bunpo split --dir "$RUNNER_TEMP/smoke" --index 0 --total 2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: smoke test bunpo-server release binary
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,7 +107,7 @@ jobs:
             echo "::error title=bunpo::$asset from $GITHUB_REF_NAME does not match SHA256SUMS" >&2
             exit 1
           fi
-          scripts/smoke-server.sh "$dir/$asset"
+          BUNPO_SMOKE_SERVER="$dir/$asset" go test -count=1 -run '^TestSmokeBinary$' ./cmd/bunpo-server
 
   # Promotes a checked stable tag out of prerelease and moves the major tag
   # (`uses: nuggocto/bunpo@v0`). A prerelease such as v0.0.3-rc.1 stays a
