@@ -50,7 +50,8 @@ meant to run on a team's own infrastructure.
 | Stage | Scope |
 | --- | --- |
 | Shipped (`v0.0.1`–`v0.1.4`) | `split`, `plan`, `record`, `merge`, `verify`, `version`, `--queue`, `--status`. Static file-level splitting from JUnit XML or two-column timings, assignment verification, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), five runner guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
-| Extensions (`0.2.0`) | CI env-var auto-detection, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, Go package splitting, sub-file splitting for dominant files, and more runner guides (`bun test`, Cypress, Minitest, PHPUnit). |
+| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit), and Go package splitting with its guide. |
+| Uneven suites and runners (`0.3.0`) | Splitting inside a dominant test file, and a speed factor per machine for runners of different speeds. |
 
 Bunpō decides which tests run where. In static mode it does not run tests, retry
 them, start machines, or replace a CI system. The live queue coordinates retryable
@@ -377,27 +378,44 @@ tradeoffs:
 
 ### `0.2.0` — Polish and CLI extensions
 
-Focus on practical improvements driven by real CI usage:
+Practical improvements driven by real CI usage, in this order:
 
-- Detect machine index and total automatically from CI environment variables
-  (GitHub Actions, GitLab CI, Woodpecker CI, Forgejo/Gitea Actions, Buildkite,
-  etc.) while keeping explicit flags as overrides, and publish tested workflow
-  guides for those CI systems alongside the GitHub Actions guides.
-- Give each run an ID, taken from the same CI environment variables (an
-  explicit flag overrides it), that `split` writes into the manifest and
-  `record` carries into the run report. `verify` and `merge` reject files from
-  another run, and `merge` refuses a run it has already merged. This closes
-  three ways an earlier report can still count today: a `merge` interrupted
-  between saving `timings.json` and deleting the reports, leftover files from
-  a failed run in a reused directory, and re-running a final job that already
-  saved its timings.
-- Emit concise Markdown summaries (`$GITHUB_STEP_SUMMARY`) and local flaky-test /
-  slowest-file reports from `timings.json` and queue attempt history.
-- Go support, where the unit is a package rather than a file.
+1. Detect machine index and total automatically from CI environment variables
+   (GitHub Actions, GitLab CI, Woodpecker CI, Forgejo/Gitea Actions, Buildkite,
+   etc.) while keeping explicit flags as overrides, and publish tested workflow
+   guides for those CI systems alongside the GitHub Actions guides.
+2. Give each run an ID, taken from the same CI environment variables (an
+   explicit flag overrides it), that `split` writes into the manifest and
+   `record` carries into the run report. `verify` and `merge` reject files from
+   another run, and `merge` refuses a run it has already merged. This closes
+   three ways an earlier report can still count today: a `merge` interrupted
+   between saving `timings.json` and deleting the reports, leftover files from
+   a failed run in a reused directory, and re-running a final job that already
+   saved its timings.
+3. Emit concise Markdown summaries (`$GITHUB_STEP_SUMMARY`) and local flaky-test /
+   slowest-file reports from `timings.json` and queue attempt history.
+4. Additional runner guides with golden reports and `guidecheck` coverage:
+   `bun test`, Cypress, Minitest, and PHPUnit.
+5. Go support, where the unit is a package rather than a file, with a Go
+   guide. `scripts/dogfood.sh` already runs Bunpō's own tests this way.
+
+### `0.3.0` — Uneven suites and runners
+
 - Splitting inside a single dominant test file for runners that can select
   individual tests.
-- Additional runner guides with golden reports and `guidecheck` coverage:
-  `bun test`, Cypress, Minitest, and PHPUnit.
+- A speed factor per machine in `plan`, so runners of different speeds, such
+  as x64 alongside ARM64, finish at about the same time without the live
+  queue. On a real Playwright suite split across two machines, the predicted
+  loads were equal, but the x64 machine finished in about 230 s and the ARM64
+  machine in about 375 s.
+
+### When users ask
+
+- A Rust guide using `cargo-nextest`, with each test binary as the unit. Most
+  Rust CI time goes to compiling, and nextest already has its own sharding,
+  so this waits until a Rust user asks for it.
+- Zig is not planned: `zig build test` has no standard JUnit output, and
+  tests usually build into a single binary.
 
 ## Name, domain and mascot
 
