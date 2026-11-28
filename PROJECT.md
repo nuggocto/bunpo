@@ -409,14 +409,6 @@ Practical improvements driven by real CI usage, in this order:
   loads were equal, but the x64 machine finished in about 230 s and the ARM64
   machine in about 375 s.
 
-### When users ask
-
-- A Rust guide using `cargo-nextest`, with each test binary as the unit. Most
-  Rust CI time goes to compiling, and nextest already has its own sharding,
-  so this waits until a Rust user asks for it.
-- Zig is not planned: `zig build test` has no standard JUnit output, and
-  tests usually build into a single binary.
-
 ## Name, domain and mascot
 
 **Bunpō** (分蜂) is the Japanese word for a bee colony dividing: part of the
