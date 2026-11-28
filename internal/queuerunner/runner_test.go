@@ -6,9 +6,11 @@ import (
 	"math/big"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -276,6 +278,14 @@ func TestDriverCancelsCleanlyWithoutGoroutineLeaks(t *testing.T) {
 		t.Fatalf("cancelled Run err = %v; want context deadline/canceled", err)
 	}
 
+	leftovers, err := filepath.Glob(filepath.Join(dir, "queue-*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftovers) > 0 {
+		t.Fatalf("batch file(s) left behind after cancelled Run: %v", leftovers)
+	}
+
 	srv.CloseClientConnections()
 
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -290,6 +300,14 @@ func TestDriverCancelsCleanlyWithoutGoroutineLeaks(t *testing.T) {
 }
 
 func TestDriverChildHelper(t *testing.T) {
+	if rawCode := os.Getenv("BUNPO_EXIT_CODE"); rawCode != "" {
+		code, err := strconv.Atoi(rawCode)
+		if err != nil {
+			os.Exit(99)
+		}
+		os.Exit(code)
+	}
+
 	if outPath := os.Getenv("BUNPO_DRIVER_RECORD_BATCH_PATH"); outPath != "" {
 		testsFile := os.Getenv("BUNPO_TESTS_FILE")
 		if err := os.WriteFile(outPath, []byte(testsFile), 0o600); err != nil {
@@ -396,6 +414,39 @@ func TestRunSameMachineIndexUsesDistinctBatchFiles(t *testing.T) {
 
 	if batchPaths[0] == batchPaths[1] {
 		t.Fatalf("two runners with same --index and --dir shared batch file %q", batchPaths[0])
+	}
+
+	for i, p := range batchPaths {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("runner %d batch file %q still exists after Run (stat err=%v)", i, p, err)
+		}
+	}
+}
+
+func TestProcessSignaledExitCodes(t *testing.T) {
+	cases := []struct {
+		code int
+		want bool
+	}{
+		{0, false},
+		{1, false},
+		{128, false},
+		{129, true},
+		{200, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestDriverChildHelper$")
+			cmd.Env = append(os.Environ(), "BUNPO_EXIT_CODE="+strconv.Itoa(tc.code))
+			_ = cmd.Run()
+			if cmd.ProcessState == nil {
+				t.Fatalf("expected non-nil ProcessState for exit code %d", tc.code)
+			}
+			if got := processSignaled(cmd.ProcessState); got != tc.want {
+				t.Fatalf("processSignaled(exit %d) = %t; want %t", tc.code, got, tc.want)
+			}
+		})
 	}
 }
 

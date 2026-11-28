@@ -120,6 +120,11 @@ func Run(ctx context.Context, cfg RunConfig) (queue.Verdict, error) {
 		logWarn:       cfg.LogWarn,
 		ent:           m.ent,
 	})
+	// driveMachine waits for any child command to exit before returning, so it
+	// is safe to remove this runner's batch file on both success and error.
+	if rmErr := dirRoot.Remove(batchFileName); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) && cfg.LogWarn != nil {
+		cfg.LogWarn("failed to remove batch file %s: %v", batchFileName, rmErr)
+	}
 	if err != nil {
 		return "", err
 	}

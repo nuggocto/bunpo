@@ -149,7 +149,7 @@ Every command opens `--dir` (default `.bunpo`) via `os.Root`, preventing path tr
 | `plan.json` | `plan` | `split --plan` | Precomputed shards and input/timings digest shared across machines. |
 | `manifest-<index>.json` | `split` | `record`, `verify` | Machine's assigned files, machine count, and input/timings digest. |
 | `report-<index>.json` | `record`, `--queue --status` (`report-0.json`) | `merge` | Per-file observed durations (and untimed failure markers); removed by `merge` after folding. |
-| `queue-<runner-id>.txt` | `--queue` | Child test command (`BUNPO_TESTS_FILE`) | Current leased batch's file paths, one per line. |
+| `queue-<runner-id>.txt` | `--queue` | Child test command (`BUNPO_TESTS_FILE`) | Current leased batch's file paths, one per line; removed when `bunpo --queue` exits. |
 
 ## Static mode vs. live queue
 
