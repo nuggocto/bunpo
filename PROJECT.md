@@ -50,7 +50,7 @@ meant to run on a team's own infrastructure.
 | Stage | Scope |
 | --- | --- |
 | Shipped (`v0.0.1`–`v0.1.4`) | `split`, `plan`, `record`, `merge`, `verify`, `version`, `--queue`, `--status`. Static file-level splitting from JUnit XML or two-column timings, assignment verification, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), five runner guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
-| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit), and Go package splitting with its guide. |
+| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin, C#), and Go package splitting with its guide. |
 | Uneven suites and runners (`0.3.0`) | Splitting inside a dominant test file, and a speed factor per machine for runners of different speeds. |
 
 Bunpō decides which tests run where. In static mode it does not run tests, retry
@@ -382,8 +382,10 @@ Practical improvements driven by real CI usage, in this order:
 
 1. Detect machine index and total automatically from CI environment variables
    (GitHub Actions, GitLab CI, Woodpecker CI, Forgejo/Gitea Actions, Buildkite,
-   etc.) while keeping explicit flags as overrides, and publish tested workflow
-   guides for those CI systems alongside the GitHub Actions guides.
+   Jenkins, etc.) while keeping explicit flags as overrides, and publish tested
+   workflow guides for those CI systems alongside the GitHub Actions guides.
+   Where a CI system has no machine index variable, as on Jenkins, the flags
+   stay required.
 2. Give each run an ID, taken from the same CI environment variables (an
    explicit flag overrides it), that `split` writes into the manifest and
    `record` carries into the run report. `verify` and `merge` reject files from
@@ -395,7 +397,9 @@ Practical improvements driven by real CI usage, in this order:
 3. Emit concise Markdown summaries (`$GITHUB_STEP_SUMMARY`) and local flaky-test /
    slowest-file reports from `timings.json` and queue attempt history.
 4. Additional runner guides with golden reports and `guidecheck` coverage:
-   `bun test`, Cypress, Minitest, and PHPUnit.
+   `bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin (JUnit with Maven or
+   Gradle, one test class per unit, read with `--file-from classname`), and C#
+   (`dotnet test` with the `JunitXml.TestLogger` package).
 5. Go support, where the unit is a package rather than a file, with a Go
    guide. `scripts/dogfood.sh` already runs Bunpō's own tests this way.
 
