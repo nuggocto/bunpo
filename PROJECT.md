@@ -50,8 +50,8 @@ meant to run on a team's own infrastructure.
 | Stage | Scope |
 | --- | --- |
 | Shipped (`v0.0.1`–`v0.1.4`) | `split`, `plan`, `record`, `merge`, `verify`, `version`, `--queue`, `--status`. Static file-level splitting from JUnit XML or two-column timings, assignment verification, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), five runner guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
-| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin, C#), and Go package splitting with its guide. |
-| Uneven suites and runners (`0.3.0`) | Splitting inside a dominant test file, and a speed factor per machine for runners of different speeds. |
+| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin, C#, Flutter and Dart), and Go package splitting with its guide. |
+| Uneven suites, mixed runners and iOS (`0.3.0`) | Splitting inside a dominant test file, a speed factor per machine for runners of different speeds, and a Swift and iOS guide. |
 
 Bunpō decides which tests run where. In static mode it does not run tests, retry
 them, start machines, or replace a CI system. The live queue coordinates retryable
@@ -398,12 +398,14 @@ Practical improvements driven by real CI usage, in this order:
    slowest-file reports from `timings.json` and queue attempt history.
 4. Additional runner guides with golden reports and `guidecheck` coverage:
    `bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin (JUnit with Maven or
-   Gradle, one test class per unit, read with `--file-from classname`), and C#
-   (`dotnet test` with the `JunitXml.TestLogger` package).
+   Gradle, one test class per unit, read with `--file-from classname`), C#
+   (`dotnet test` with the `JunitXml.TestLogger` package), and Flutter and Dart
+   (one test file per unit, with timings from the JSON reporter converted to
+   JUnit by the `junitreport` package or to a two-column timing file).
 5. Go support, where the unit is a package rather than a file, with a Go
    guide. `scripts/dogfood.sh` already runs Bunpō's own tests this way.
 
-### `0.3.0` — Uneven suites and runners
+### `0.3.0` — Uneven suites, mixed runners and iOS
 
 - Splitting inside a single dominant test file for runners that can select
   individual tests.
@@ -412,6 +414,12 @@ Practical improvements driven by real CI usage, in this order:
   queue. On a real Playwright suite split across two machines, the predicted
   loads were equal, but the x64 machine finished in about 230 s and the ARM64
   machine in about 375 s.
+- A Swift and iOS guide, tested on a real app: `swift test` for Swift
+  packages, which writes xUnit XML itself, and `xcodebuild -only-testing` for
+  apps, with JUnit from a converter such as `xcbeautify`. macOS runners cost
+  far more than Linux ones, so the savings are real, but each machine also
+  builds the app, so the guide builds once and shares the build with every
+  machine.
 
 ## Name, domain and mascot
 
