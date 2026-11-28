@@ -2,6 +2,7 @@ package queueapi_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -404,20 +405,23 @@ func TestClientURLRules(t *testing.T) {
 		rawURL        string
 		allowInsecure bool
 		wantOK        bool
+		forbidSubstr  string
 	}{
-		{"https host", "https://queue.example.com", false, true},
-		{"loopback IPv4 http", "http://127.0.0.1:8080", false, true},
-		{"loopback IPv6 http", "http://[::1]:8080", false, true},
-		{"localhost http", "http://localhost:8080", false, true},
-		{"remote host plain http refused", "http://queue.example.com", false, false},
-		{"remote host plain http allowed with flag", "http://queue.example.com", true, true},
-		{"non-loopback IPv4 plain http refused", "http://192.0.2.1:8080", false, false},
-		{"non-loopback IPv4 plain http allowed with flag", "http://192.0.2.1:8080", true, true},
-		{"non-loopback IPv6 plain http refused", "http://[2001:db8::1]:8080", false, false},
-		{"non-loopback IPv6 plain http allowed with flag", "http://[2001:db8::1]:8080", true, true},
-		{"unsupported ftp scheme", "ftp://queue.example.com", true, false},
-		{"embedded userinfo refused", "https://user:pass@queue.example.com", false, false},
-		{"missing host refused", "https://", false, false},
+		{"https host", "https://queue.example.com", false, true, ""},
+		{"loopback IPv4 http", "http://127.0.0.1:8080", false, true, ""},
+		{"loopback IPv6 http", "http://[::1]:8080", false, true, ""},
+		{"localhost http", "http://localhost:8080", false, true, ""},
+		{"remote host plain http refused", "http://queue.example.com", false, false, ""},
+		{"remote host plain http allowed with flag", "http://queue.example.com", true, true, ""},
+		{"non-loopback IPv4 plain http refused", "http://192.0.2.1:8080", false, false, ""},
+		{"non-loopback IPv4 plain http allowed with flag", "http://192.0.2.1:8080", true, true, ""},
+		{"non-loopback IPv6 plain http refused", "http://[2001:db8::1]:8080", false, false, ""},
+		{"non-loopback IPv6 plain http allowed with flag", "http://[2001:db8::1]:8080", true, true, ""},
+		{"unsupported ftp scheme", "ftp://queue.example.com", true, false, ""},
+		{"embedded userinfo refused on https", "https://user:s3cretpw@example.com", false, false, "s3cretpw"},
+		{"embedded userinfo refused on plain http without leaking password", "http://user:s3cretpw@example.com", false, false, "s3cretpw"},
+		{"unparseable url with password does not leak password", "http://user:s3cretpw@[::1", false, false, "s3cretpw"},
+		{"missing host refused", "https://", false, false, ""},
 	}
 
 	for _, tc := range cases {
@@ -430,7 +434,74 @@ func TestClientURLRules(t *testing.T) {
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("NewClient(%q, insecure=%t) err=%v; want ok=%t", tc.rawURL, tc.allowInsecure, err, tc.wantOK)
 			}
+			if tc.forbidSubstr != "" && err != nil && strings.Contains(err.Error(), tc.forbidSubstr) {
+				t.Fatalf("NewClient error leaked %q: %v", tc.forbidSubstr, err)
+			}
 		})
+	}
+}
+
+func TestListBuildsSurfacesStorageErrorOnDeadlineFinalize(t *testing.T) {
+	var nowMS atomic.Int64
+	nowMS.Store(1_000_000)
+	log := &blockingLog{}
+	srv, c := newTestServer(t, queueapi.HandlerConfig{
+		Clock: func() int64 { return nowMS.Load() },
+		Log:   log,
+	})
+
+	ctx := context.Background()
+	cfg := queue.Config{
+		Machines:       1,
+		LeaseTTLMS:     10_000,
+		BuildTimeoutMS: 60_000,
+		MaxAttempts:    3,
+		MaxBatch:       1,
+	}
+
+	if _, err := c.Init(ctx, queue.InitCommand{
+		BuildID:       "overdue-storage-err",
+		RunnerID:      "r1",
+		Config:        cfg,
+		Tests:         []string{"a.py"},
+		PredictionsMS: []*int64{nil},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past deadline and inject a clean journal append failure.
+	nowMS.Store(1_065_000)
+	log.failUnwritten.Store(true)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/builds", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testReadTok)
+
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	var errBody struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &errBody); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || errBody.Error.Code != queueapi.ErrCodeStorageError {
+		t.Fatalf("GET /api/v1/builds = HTTP %d (%q); want 503 %q", resp.StatusCode, errBody.Error.Code, queueapi.ErrCodeStorageError)
+	}
+
+	// Once storage recovers, GET /api/v1/builds finalizes the build and returns 200.
+	log.failUnwritten.Store(false)
+	list := getListBuilds(t, srv.URL, testReadTok, srv.Client())
+	if len(list.Builds) != 1 || list.Builds[0].Verdict != queue.VerdictUnresolved {
+		t.Fatalf("GET /api/v1/builds after recovery = %+v; want 1 unresolved build", list.Builds)
 	}
 }
 

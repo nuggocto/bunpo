@@ -737,12 +737,11 @@ func (h *Handler) handleListBuilds(w http.ResponseWriter, r *http.Request) {
 		if e.state.Verdict() == queue.VerdictRunning && now >= e.state.DeadlineMS {
 			events, _, err := queue.DecideStatus(e.state, now)
 			if err == nil {
-				_ = h.persistAndApply(r.Context(), e.state.BuildID, e, events)
-			}
-
-			if e.broken {
-				e.mu.Unlock()
-				continue
+				if persistErr := h.persistAndApply(r.Context(), e.state.BuildID, e, events); persistErr != nil {
+					e.mu.Unlock()
+					writeAPIError(w, persistErr)
+					return
+				}
 			}
 		}
 

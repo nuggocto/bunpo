@@ -49,21 +49,21 @@ type WireRequest struct {
 func NewClient(cfg ClientConfig) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(cfg.BaseURL))
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("invalid queue URL %q", cfg.BaseURL)
+		return nil, errors.New("invalid queue URL (want https://host or loopback http://host)")
+	}
+
+	if u.User != nil {
+		return nil, errors.New("queue URL must not embed credentials; pass tokens via environment variables")
 	}
 
 	switch u.Scheme {
 	case "https":
 	case "http":
 		if !cfg.AllowInsecureHTTP && !isLoopbackHost(u.Hostname()) {
-			return nil, fmt.Errorf("refusing plain http:// URL %q (only loopback is allowed without --allow-insecure-http)", cfg.BaseURL)
+			return nil, fmt.Errorf("refusing plain http:// queue URL for host %q (only loopback is allowed without --allow-insecure-http)", u.Hostname())
 		}
 	default:
 		return nil, fmt.Errorf("unsupported queue URL scheme %q (want https or loopback http)", u.Scheme)
-	}
-
-	if u.User != nil {
-		return nil, errors.New("queue URL must not embed credentials; pass tokens via environment variables")
 	}
 
 	hc := cfg.HTTPClient
