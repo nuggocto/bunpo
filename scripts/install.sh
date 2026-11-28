@@ -46,22 +46,27 @@ if [ -z "$version" ] && [ -n "${BUNPO_RELEASE_DIR:-}" ]; then
 elif [ -z "$version" ] && [[ $ref =~ $tag_pattern ]]; then
 	version=$ref
 elif [ -z "$version" ] && [[ $ref =~ ^v[0-9]+$ ]]; then
-	# The API lists releases newest first. Paginate up to 10 pages (1,000
-	# releases) so @v0 keeps working even after newer majors ship. The job's
-	# token avoids the low limit on anonymous requests from shared runners.
+	# Collect matching stable tags across up to 10 pages (1,000 releases) and
+	# pick the numerically highest, rather than trusting API listing order. The
+	# job's token avoids the low limit on anonymous requests from shared runners.
 	auth=()
 	[ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+	tags=""
 	for page in 1 2 3 4 5 6 7 8 9 10; do
 		# ${auth[@]+...} keeps an empty array working under set -u in bash 3.2,
 		# which macOS ships.
 		body=$(curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} "https://api.github.com/repos/$repo/releases?per_page=100&page=$page")
-		version=$(printf '%s' "$body" |
+		page_tags=$(printf '%s' "$body" |
 			jq -r --arg prefix "$ref." --arg re "$stable_tag_pattern" \
-				'map(select(.draft or .prerelease | not) | select((.tag_name | startswith($prefix)) and (.tag_name | test($re)))) | .[0].tag_name // empty')
-		[ -n "$version" ] && break
+				'.[] | select(.draft or .prerelease | not) | .tag_name | select(startswith($prefix) and test($re))')
+		if [ -n "$page_tags" ]; then
+			tags="${tags}${page_tags}"$'\n'
+		fi
 		count=$(printf '%s' "$body" | jq 'length')
 		[ "$count" -lt 100 ] && break
 	done
+	version=$(printf '%s' "$tags" |
+		jq -R -s -r 'split("\n") | map(select(length > 0)) | sort_by(ltrimstr("v") | split(".") | map(tonumber)) | last // empty')
 	[ -n "$version" ] || {
 		echo "::error title=bunpo::no stable $ref.x.y release of $repo"
 		exit 1
