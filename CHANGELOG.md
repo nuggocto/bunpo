@@ -3,6 +3,18 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [v0.1.4] - 2026-11-28
+
+### Fixed
+
+- Apply the documented exit status rule on Windows too: `bunpo --queue` now counts a test command exit status above `128` as signaled on every platform. Before, Windows only counted negative statuses, so a crash or Ctrl-C (a large NTSTATUS code such as `0xC0000005`) could let a JUnit batch with a failed file accept a passing sibling from a partial run instead of retrying it.
+- Keep embedded credentials in a queue URL out of `bunpo --queue` error messages. The URL is now checked for credentials before any other rule, and errors name only the host, not the URL.
+- Return the storage error from `GET /api/v1/builds` on `bunpo-server` when the journal rejects finalizing an overdue build, as `GET /api/v1/builds/{build}` does, instead of `200` with the build still `running`.
+- Install the highest stable `vN.x.y` release for a major tag such as `uses: nuggocto/bunpo@v0`, instead of the first one in GitHub's listing order, so a backport published after a newer release in the same major is never picked.
+- Clear the previous build's verdict and details in the dashboard when opening another build, so a build that fails to load no longer shows the earlier build's results under its name.
+- Ignore a second click on a dashboard pager ("Load next page" or "Load next 200 tests into timeline") while its page is loading, which appended the same page twice.
+- Remove the runner's `queue-<runner-id>.txt` batch file when `bunpo --queue` exits, so a reused workspace no longer keeps one file per run.
+
 ## [v0.1.3] - 2026-11-28
 
 ### Fixed
@@ -164,6 +176,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
+[v0.1.4]: https://github.com/nuggocto/bunpo/compare/v0.1.3...v0.1.4
 [v0.1.3]: https://github.com/nuggocto/bunpo/compare/v0.1.2...v0.1.3
 [v0.1.2]: https://github.com/nuggocto/bunpo/compare/v0.1.1...v0.1.2
 [v0.1.1]: https://github.com/nuggocto/bunpo/compare/v0.1.0...v0.1.1

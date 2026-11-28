@@ -224,9 +224,10 @@ explains the choice. `scripts/install.sh`:
 - picks `bunpo-<os>-<arch>` for the runner, and fails with an annotation on
   an unsupported one;
 - installs the release the action's ref names: `@v0.0.3` or `@v0.0.3-rc.1`
-  installs exactly that release, and a major tag such as `@v0` the newest
+  installs exactly that release, and a major tag such as `@v0` the highest
   stable `v0.x.y` from the releases API (paginating up to 10 pages of 100
-  releases), so a v1 never arrives under `@v0`.
+  releases and comparing version numbers, not listing order), so a v1 never
+  arrives under `@v0` and a later backport never replaces a newer release.
   Any other ref, such as a branch or commit SHA, installs the latest release
   unless the `version` input pins a release tag;
 - validates `version` and `releases/latest` redirects against a release-tag
@@ -764,7 +765,8 @@ deciding from applying:
 
 - Each process generates a random 32-hex `runner_id` and writes its batch list
   to `.bunpo/queue-<runner-id>.txt` (`BUNPO_TESTS_FILE`), so two runners
-  sharing `--index` and `--dir` never overwrite each other.
+  sharing `--index` and `--dir` never overwrite each other. The file is
+  removed when the runner exits.
 - Queue tokens (`BUNPO_QUEUE_TOKEN`, `BUNPO_QUEUE_READ_TOKEN`) are stripped
   from the child environment. Old `--report` files are deleted before each
   batch.
@@ -779,7 +781,8 @@ deciding from applying:
   non-zero exit with a JUnit report that includes a failed sibling in the same
   lease, clean files with zero skipped cases report `passed` (untimed) while
   everything else reports `error`. Exit statuses above 128 count as signaled
-  because a shell reports a child killed by signal `n` as `128 + n`, and
+  on every platform: a shell reports a child killed by signal `n` as
+  `128 + n`, a Windows crash or Ctrl-C exits with a large NTSTATUS code, and
   retrying sibling files is the safe direction. Any unassigned file in the
   report marks the whole batch `error` and exits 1.
 - `--status` prints the verdict, counts, problem tests, and conflicts. When the
