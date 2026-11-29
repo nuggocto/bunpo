@@ -48,8 +48,16 @@ if [ "$ok" -ne 1 ]; then
 	echo "bunpo-server did not answer /healthz in time" >&2
 	exit 1
 fi
+if ! kill -0 "$pid" 2>/dev/null; then
+	echo "bunpo-server exited early (another process may be holding port $port)" >&2
+	exit 1
+fi
 
 hdr=$(curl -fsSI "$url/")
 grep -qi "^content-security-policy:" <<<"$hdr"
 body=$(curl -fsS "$url/")
 grep -q "Bunpō Queue" <<<"$body"
+if ! kill -0 "$pid" 2>/dev/null; then
+	echo "bunpo-server exited during smoke checks" >&2
+	exit 1
+fi
