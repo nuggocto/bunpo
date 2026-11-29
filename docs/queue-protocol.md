@@ -54,7 +54,7 @@ Trust boundary:
 - Pull requests from forks do not have repository secrets and must use static mode (`bunpo split` / `verify`).
 - The client strips `BUNPO_QUEUE_TOKEN` and `BUNPO_QUEUE_READ_TOKEN` from the test command's environment so untrusted test code cannot trivially call the queue API directly. On some operating systems a same-user child process can still inspect another process's environment, so stripping is a reduction in exposure rather than a hard security boundary.
 - The client refuses plain `http://` URLs except loopback (`localhost`, `127.0.0.1`, `[::1]`) unless `--allow-insecure-http` is passed (which prints a warning to stderr). The client never follows HTTP redirects, bounds every response body, and never prints tokens.
-- The dashboard uses no cookies; it stores only `BUNPO_QUEUE_READ_TOKEN` in `sessionStorage`, sends it in the `Authorization` header, clears token and DOM on sign-out, renders all server data with `textContent`, and is served at `/`, `/builds/{build}` (valid build IDs only), and `/dashboard/{app.js,core.js,style.css,favicon.svg}` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-cache` (HTML) or `public, max-age=300` (assets). All `/api/v1/*` routes, `/healthz`, and JSON `404` responses on unknown or traversal paths remain unchanged.
+- The dashboard uses no cookies; it stores only `BUNPO_QUEUE_READ_TOKEN` in `sessionStorage`, sends it in the `Authorization` header, clears token and DOM on sign-out, renders all server data with `textContent`, and is served at `/`, `/index.html`, `/builds/{build}` (valid build IDs only), and `/dashboard/{app.js,core.js,style.css,favicon.svg}` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-cache` (HTML) or `public, max-age=300` (assets). All `/api/v1/*` routes, `/healthz`, and JSON `404` responses on unknown or traversal paths remain unchanged.
 
 ### When to use the live queue vs. static splitting
 
@@ -123,7 +123,7 @@ Apply(state, event)            -> error                // pure, never reads a cl
 - Active-lease deadline recovery after a restart or eviction depends on the server lifecycle:
   - **Standalone Go server (`bunpo-server --data DIR`) restart:** replays all persisted events through `Apply` (never evaluating time during replay) and resets every active lease's in-memory deadline to `max(lease.deadline_ms, now + lease_ttl_ms)`. Restarts are rare process restarts, so adding up to one TTL once cannot keep a dead runner's lease alive indefinitely.
   - **Cloudflare Worker (`BuildDO`) hibernation wake:** Cloudflare hibernates idle Durable Objects after roughly 10 seconds, so resetting active leases to `now + lease_ttl_ms` on every wake would keep a dead runner's lease alive until `build_timeout_ms` whenever another runner polls more than 10 seconds apart. Instead, `BuildDO` tracks each active lease's ungraced `base` deadline (`grant` or `max(base, now + lease_ttl_ms)` on heartbeat/active-request replay) separately from its persisted deadline. When a heartbeat or active-lease replay pushes `base[L]` past `persisted[L] + floor(lease_ttl_ms / 2)`, `BuildDO` persists a single `meta` row holding `base` for all active leases before replying (never persisting a graced deadline). On wake, after replaying `event_log` through `Apply`, `BuildDO` sets each active lease's in-memory deadline to `persisted_or_granted[L] + floor(lease_ttl_ms / 2)`. That guarantees a lease never expires earlier than promised while ensuring a dead runner's lease expires at most `floor(lease_ttl_ms / 2)` past its last real deadline regardless of how many times the DO hibernates and wakes.
-- Persistence order under the build lock: `Decide`, persist returned `events`, `Apply` each event to in-memory state, persist active-lease deadlines if required (Worker `meta` row) and apply any in-memory deadline extension (for `heartbeat` or active `request_id` replay), reply. If persistence fails, return `503 storage_error` and leave in-memory state unchanged (aborting the Durable Object on SQLite failure so memory cannot diverge).
+- Persistence order under the build lock: `Decide`, persist returned `events`, `Apply` each event to in-memory state, persist active-lease deadlines if required (Worker `meta` row) and apply any in-memory deadline extension (for `heartbeat` or active `request_id` replay), reply. If persistence fails cleanly before altering storage (`ErrAppendUnwritten` in `bunpo-server --data`, or a rolled-back SQLite `transactionSync` in `BuildDO`, which also aborts the Durable Object so memory cannot diverge), return `503 storage_error` and leave in-memory state unchanged. If a `bunpo-server --data` append fails with uncertain write state (after writing bytes or failing `fsync`), or `Apply` fails after append, mark the build broken and return `500 internal_error` for this and all subsequent requests on that build.
 
 ### 5.2 Test states and attempt IDs
 
@@ -290,7 +290,8 @@ Responses:
 - `409 Conflict` (`init_conflict`): test list or config digest differs from the build's stored digest. Message names the difference (config mismatch or test count / first differing test). Persists a `conflicted` event in any build state (including finished builds, flipping `passed -> unresolved`) unless an identical `(runner_id, got_digest)` conflict is already stored or `conflicts_truncated` is already `true`.
 - `400 Bad Request`: invalid build ID, non-canonical/unsorted/duplicate tests, invalid config or predictions length, unsupported version.
 - `413 Payload Too Large`: body > `4 MiB`.
-- `503 Service Unavailable` (`at_capacity` or `storage_error`).
+- `503 Service Unavailable` (`at_capacity`, or clean `storage_error`).
+- `500 Internal Server Error` (`internal_error`): uncertain storage write on `bunpo-server --data` (marks the build broken).
 
 ### `POST /api/v1/builds/{build}/lease`
 
@@ -318,7 +319,8 @@ Responses (`200 OK`):
     "deadline_ms": 1700000060000,
     "attempts": [
       {"attempt_id": "0.1", "test_index": 0, "generation": 1, "test": "tests/a.py"}
-    ]
+    ],
+    "retry_after_ms": 0
   }
   ```
 - Wait (no pending tests, active leases remain):
@@ -326,6 +328,8 @@ Responses (`200 OK`):
   {
     "version": 1,
     "status": "wait",
+    "lease_id": 0,
+    "deadline_ms": 0,
     "retry_after_ms": 15000
   }
   ```
@@ -334,6 +338,9 @@ Responses (`200 OK`):
   {
     "version": 1,
     "status": "done",
+    "lease_id": 0,
+    "deadline_ms": 0,
+    "retry_after_ms": 0,
     "verdict": "passed"
   }
   ```
@@ -479,8 +486,9 @@ Query parameters:
 - `limit`: `1..1000` (default `200`).
 
 Write `cursor` and `limit` as plain decimal digits, with no sign or leading zero
-(`0` itself is allowed). Any other spelling, or a value out of range, returns
-`400 invalid_request` from both servers.
+(`0` itself is allowed). An empty `cursor=` or `limit=` parameter is treated as
+unset (using the default) by both servers. Any other spelling, or a value out of
+range, returns `400 invalid_request` from both servers.
 - `state`: optional comma-separated filter (`pending`, `leased`, `passed`, `failed`, `skipped`, `unresolved`).
 - `retried`: optional `true` to return only tests with `generation > 1` or non-empty `history` / `history_truncated == true`.
 

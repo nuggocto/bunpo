@@ -393,7 +393,11 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
   `wrangler secret`). Idle Durable Objects hibernate after ~10 s. To keep dead
   runners from staying alive across repeated wakes, `BuildDO` persists active
   leases' ungraced deadlines into one `meta` row when a heartbeat crosses half
-  a TTL and wakes them with `floor(lease_ttl_ms / 2)` grace. If a `BuildIndex`
+  a TTL and wakes them with `floor(lease_ttl_ms / 2)` grace. While a build is
+  running, `BuildDO` also syncs changed `failed` and `unresolved` counts to
+  `BuildIndex` at most once every 5 s per build; verdict changes, init
+  conflicts, and final terminal states always sync immediately without
+  throttling. If a `BuildIndex`
   update fails, `BuildDO` retries by alarm with exponential backoff (60 s up to
   1 h, capped at 8 retries, never past `build_deadline` or the 7-day deletion
   alarm) so idle builds converge without a client request. `MAX_TESTS`
@@ -405,7 +409,9 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
   all requests; passing a longer `--lease-ttl` reduces them.
 - **Live-queue dashboard (`internal/dashboard/static/`)** is a plain HTML, CSS,
   and ES-module UI (no framework, build step, or external requests) served
-  identically by `bunpo-server` (`//go:embed`) and `worker/` (Cloudflare
+  identically by `bunpo-server` (`//go:embed`, at `/`, `/index.html`,
+  `/builds/<build>`, and `/dashboard/*` with the same headers) and `worker/`
+  (Cloudflare
   Workers Static Assets with `run_worker_first: ["/api/*", "/healthz"]` so
   static assets cost 0 Worker requests and 0 DO wakes). It renders recent
   builds, build verdicts and conflicts, a keyboard-accessible per-machine SVG
@@ -475,8 +481,11 @@ Every path goes through the same canonical rules as the inventory, so
 so a symlinked report cannot point the read elsewhere.
 
 A report must be one JUnit document: exactly one root element and no text
-outside it. An empty file, plain text or two concatenated reports fail, so a
-runner that crashed before writing cannot pass for an empty suite.
+outside it. An empty file, plain text, two concatenated reports, or a
+`<testcase>` nested inside an open `<testcase>` all fail, so a runner that
+crashed before writing cannot pass for an empty suite and an inner case (and
+its failure) cannot be dropped silently. Both JUnit XML and two-column `lines`
+readers strip one leading UTF-8 BOM (`EF BB BF`) before decoding.
 
 For each file, `record` adds up the case times as exact fractions of a second,
 without floats, and rounds the total to milliseconds once. Rounding each case
@@ -731,9 +740,12 @@ deciding from applying:
   as events.
 - Every server runs the same strict order under the build lock: `Decide`,
   persist events (`fsync` in `bunpo-server --data` or `transactionSync` in
-  `BuildDO`), `Apply`, reply. A persistence failure returns `503 storage_error`
-  without mutating memory (`BuildDO` calls `ctx.abort()` so isolate memory
-  cannot diverge from SQLite).
+  `BuildDO`), `Apply`, reply. A clean persistence failure returns
+  `503 storage_error` without mutating memory (`BuildDO` calls `ctx.abort()` so
+  isolate memory cannot diverge from SQLite). On `bunpo-server --data`, an
+  append that fails with uncertain write state (or an `Apply` failure after
+  append) marks the build broken and returns `500 internal_error` for that and
+  every later request on the build.
 
 ### Init digest, batching, and retries
 
@@ -770,12 +782,18 @@ deciding from applying:
 - Queue tokens (`BUNPO_QUEUE_TOKEN`, `BUNPO_QUEUE_READ_TOKEN`) are stripped
   from the child environment. Old `--report` files are deleted before each
   batch.
-- Heartbeats fire every `lease_ttl / 3`. On `SIGINT`/`SIGTERM` or a lost lease
+- Heartbeats fire every `lease_ttl / 3`, and each heartbeat request has a
+  per-request context timeout of one heartbeat interval so a stalled connection
+  is abandoned and retried rather than waiting out the 30 s HTTP client timeout
+  (which other requests keep). On `SIGINT`/`SIGTERM` or a lost lease
   (`held: false`), Unix runners signal the child process group (`SIGTERM`, then
   `SIGKILL` after 5 s). The same 2-minute transient retry budget used for
   foreground requests covers heartbeats while a batch runs: if heartbeats keep
   failing transiently past the budget, the runner stops the child the same way,
-  sends no report for that batch, and exits 1 once the child exits.
+  sends no report for that batch, and exits 1 once the child exits. Each
+  granted lease is checked against the runner's own test list before running
+  the command, and `wait` `retry_after_ms` values are capped at 60 s before
+  adding jitter.
 - On exit 0, files with passing cases report `passed` (timed), all-skipped
   files report `skipped`, and missing files report `error`. On a normal
   non-zero exit with a JUnit report that includes a failed sibling in the same

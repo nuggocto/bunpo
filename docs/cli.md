@@ -6,14 +6,14 @@ Reference for `bunpo` and `bunpo-server`. `bunpo split` writes test file paths t
 
 | Binary | `0` | `1` | `2` |
 | --- | --- | --- | --- |
-| `bunpo` | Success, `version`, or `-h` | Check or build failed (`verify`, `merge`, `record` overlap, `--queue` non-`passed` verdict or runtime error) | Bad usage, invalid flags, missing env vars, or invalid input |
+| `bunpo` | Success, `version`, or `-h` | Check or build failed (`verify`, `merge`, partial `record` overlap or tests run on an empty shard, `--queue` non-`passed` verdict or runtime error) | Bad usage, invalid flags, missing env vars, invalid input, or `record` report matching none of the manifest |
 | `bunpo-server` | Clean shutdown (`SIGINT`/`SIGTERM`) or `-h` | Listen failure, `--data` load/runtime error, or shutdown error | Bad flags, unexpected arguments, or invalid/missing tokens |
 
 ## Commands
 
 ### `bunpo split`
 
-Reads canonical test file paths from standard input (or `plan.json` with `--plan`), prints this machine's share to standard output, and writes `manifest-<index>.json` into `--dir`.
+Reads test file paths from standard input (cleaned to canonical POSIX form, so `./a.py` is accepted as `a.py`) or `plan.json` with `--plan`, prints this machine's share to standard output, and writes `manifest-<index>.json` into `--dir`.
 
 ```sh
 find tests -name 'test_*.py' | bunpo split --index 0 --total 4
@@ -41,7 +41,7 @@ find tests -name 'test_*.py' | bunpo plan --total 4
 
 ### `bunpo record`
 
-Reads one or more JUnit XML or two-column timing reports, checks reported files against `manifest-<index>.json`, and writes `report-<index>.json` into `--dir`. Fails with exit `1` if the reports include files not assigned to this machine.
+Reads one or more JUnit XML or two-column timing reports, checks reported files against `manifest-<index>.json`, and writes `report-<index>.json` into `--dir`. Fails with exit `1` if some reported files were not assigned to this machine (or if the machine was assigned no tests but reports name files), and with exit `2` if none of the reported files match the manifest (likely wrong `--index`, `--file-from`, or `--path-prefix`).
 
 ```sh
 bunpo record --index 0 junit.xml
