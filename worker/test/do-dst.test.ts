@@ -122,14 +122,15 @@ async function runSeedThroughRealDO(seed: number, opts: DstOptions): Promise<voi
   };
 
   const extendOracleLease = (leaseID: number, promisedDeadlineMS: number, atMS: number) => {
-    const snap = tracker.planExtend(leaseID, atMS, oracle.config.lease_ttl_ms);
+    const clampedAtMS = Math.max(atMS, oracle.lastSeenMS);
+    const snap = tracker.planExtend(leaseID, clampedAtMS, oracle.config.lease_ttl_ms);
     if (snap !== null) {
       storedDeadlines = snap;
       tracker.commitPersist(snap);
     }
     const prevReal = lastRealDeadlines.get(leaseID) ?? 0;
-    if (atMS + oracle.config.lease_ttl_ms > prevReal) {
-      lastRealDeadlines.set(leaseID, atMS + oracle.config.lease_ttl_ms);
+    if (clampedAtMS + oracle.config.lease_ttl_ms > prevReal) {
+      lastRealDeadlines.set(leaseID, clampedAtMS + oracle.config.lease_ttl_ms);
     }
     extendLease(oracle, leaseID, promisedDeadlineMS);
   };

@@ -1185,4 +1185,90 @@ describe("Cloudflare Worker auth, config, streaming bounds, and Durable Object l
     expect(rowFinal?.failed_count).toBe(3);
     expect(rowFinal?.unresolved_count).toBe(1);
   });
+
+  it.each(["heartbeat", "lease-replay"] as const)(
+    "preserves promised deadline across DO eviction after backward clock step (%s)",
+    async (mode) => {
+      const ttlMS = 10_000;
+      const bid = `clamped-clock-wake-${mode}`;
+      const stub = env.BUILD_DO.get(env.BUILD_DO.idFromName(bid));
+      const t0 = 100_000;
+
+      const initR = await stub.init(
+        bid,
+        makeInitBody({
+          config: { machines: 2, lease_ttl_ms: ttlMS, build_timeout_ms: 300_000, max_attempts: 3, max_batch: 1 },
+          tests: ["tests/a.py", "tests/b.py"],
+          predictions_ms: [200, 100],
+        }),
+        t0,
+      );
+      expect(initR.status).toBe(200);
+
+      // Runner A takes lease 1 at t0 = 100_000 (granted deadline = 110_000).
+      const leaseAReq = JSON.stringify({ version: 1, runner_id: "runner-a", machine_index: 0, request_id: "req-a" });
+      const lA = await stub.lease(leaseAReq, t0);
+      expect(lA.status).toBe(200);
+      const leaseA = JSON.parse(lA.body) as { lease_id: number; deadline_ms: number };
+      expect(leaseA.deadline_ms).toBe(110_000);
+
+      // Runner B advances persisted lastSeenMS to 106_000.
+      const lB = await stub.lease(
+        JSON.stringify({ version: 1, runner_id: "runner-b", machine_index: 1, request_id: "req-b" }),
+        106_000,
+      );
+      expect(lB.status).toBe(200);
+
+      // Clock steps backward to t0 = 100_000 (< lastSeenMS 106_000):
+      // server promises deadline from clamped clock = 106_000 + 10_000 = 116_000.
+      let promisedDeadline: number;
+      if (mode === "heartbeat") {
+        const hb = await stub.heartbeat(
+          JSON.stringify({ version: 1, runner_id: "runner-a", lease_id: leaseA.lease_id }),
+          t0,
+        );
+        expect(hb.status).toBe(200);
+        const parsed = JSON.parse(hb.body) as { held: boolean; deadline_ms: number };
+        expect(parsed.held).toBe(true);
+        promisedDeadline = parsed.deadline_ms;
+      } else {
+        const replay = await stub.lease(leaseAReq, t0);
+        expect(replay.status).toBe(200);
+        const parsed = JSON.parse(replay.body) as { status: string; lease_id: number; deadline_ms: number };
+        expect(parsed.status).toBe("leased");
+        expect(parsed.lease_id).toBe(leaseA.lease_id);
+        promisedDeadline = parsed.deadline_ms;
+      }
+      expect(promisedDeadline).toBe(116_000);
+
+      // Evict and wake the DO, then inspect restored effective deadline and persisted ungraced meta.
+      await evictDurableObject(stub);
+      const restored = await runInDurableObject(stub, async (inst: BuildDO, state) => {
+        const leases = (inst as unknown as { state: { leases: { deadline_ms: number }[] } }).state.leases;
+        const rows = state.storage.sql
+          .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'lease_deadlines'")
+          .toArray();
+        const persisted = rows.length > 0 ? (JSON.parse(rows[0]!.v) as Record<string, number>) : null;
+        return {
+          effectiveDeadline: leases[leaseA.lease_id - 1]!.deadline_ms,
+          persistedBase: persisted?.[String(leaseA.lease_id)] ?? null,
+        };
+      });
+
+      expect(restored.effectiveDeadline, "restored effective deadline must be >= promised deadline").toBeGreaterThanOrEqual(
+        promisedDeadline,
+      );
+      expect(restored.persistedBase, "persisted base must stay ungraced at promised deadline").toBe(promisedDeadline);
+
+      // Lease must still be held at (promisedDeadline - 1).
+      const check = await stub.heartbeat(
+        JSON.stringify({ version: 1, runner_id: "runner-a", lease_id: leaseA.lease_id }),
+        promisedDeadline - 1,
+      );
+      expect(check.status).toBe(200);
+      const checkParsed = JSON.parse(check.body) as { held: boolean; deadline_ms: number };
+      expect(checkParsed.held, "lease expired before promised deadline").toBe(true);
+      expect(checkParsed.deadline_ms).toBeGreaterThanOrEqual(promisedDeadline);
+    },
+  );
 });

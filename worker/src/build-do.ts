@@ -466,7 +466,10 @@ export class BuildDO extends DurableObject<Env> {
   }
 
   private persistAndExtendLease(leaseID: number, promisedDeadlineMS: number, nowMS: number): void {
-    const snap = this.deadlines.planExtend(leaseID, nowMS, this.state.config.lease_ttl_ms);
+    // Match decideLease/decideHeartbeat's clamped clock so a backward clock step
+    // never persists a base deadline below the ungraced deadline promised to the runner.
+    const clampedNowMS = Math.max(nowMS, this.state.lastSeenMS);
+    const snap = this.deadlines.planExtend(leaseID, clampedNowMS, this.state.config.lease_ttl_ms);
     if (snap !== null) {
       try {
         this.ctx.storage.transactionSync(() => {
