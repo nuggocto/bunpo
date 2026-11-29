@@ -72,7 +72,7 @@ func (s *sampleSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return fmt.Errorf("expected array, got %s", tok.Kind())
 	}
 
-	out := []int64{}
+	out := make([]int64, 0, MaxSamples)
 	for dec.PeekKind() != ']' {
 		if dec.PeekKind() == 'n' {
 			return errors.New("sample cannot be null")

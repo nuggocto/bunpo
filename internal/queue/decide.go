@@ -759,19 +759,6 @@ func DecideReport(s *State, nowMS int64, cmd ReportCommand) ([]Event, ReportResp
 				disp = DispositionDuplicate
 			} else {
 				disp = DispositionConflict
-				rec := HistoryRecord{
-					AttemptID:   FormatAttemptID(res.TestIndex, res.Generation),
-					Generation:  res.Generation,
-					LeaseID:     cmd.LeaseID,
-					RunnerID:    cmd.RunnerID,
-					Outcome:     res.Outcome,
-					Timed:       res.Timed,
-					DurationMS:  res.DurationMS,
-					Disposition: disp,
-				}
-				if len(t.History) < MaxTestHistory && !hasHistoryRecord(t.History, rec) {
-					persist = true
-				}
 			}
 
 			allAccepted = false
@@ -797,6 +784,10 @@ func DecideReport(s *State, nowMS int64, cmd ReportCommand) ([]Event, ReportResp
 
 		default:
 			disp = DispositionStale
+			allAccepted = false
+		}
+
+		if disp == DispositionConflict || disp == DispositionStale {
 			rec := HistoryRecord{
 				AttemptID:   FormatAttemptID(res.TestIndex, res.Generation),
 				Generation:  res.Generation,
@@ -810,8 +801,6 @@ func DecideReport(s *State, nowMS int64, cmd ReportCommand) ([]Event, ReportResp
 			if len(t.History) < MaxTestHistory && !hasHistoryRecord(t.History, rec) {
 				persist = true
 			}
-
-			allAccepted = false
 		}
 
 		if persist {
