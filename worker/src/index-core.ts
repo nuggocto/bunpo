@@ -1,5 +1,6 @@
 import { type Verdict, compareUTF8 } from "./core/index.ts";
 
+export const INDEX_NAME = "global";
 export const MAX_INDEX_BUILDS = 200;
 
 export interface BuildSummary {

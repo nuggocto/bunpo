@@ -175,7 +175,10 @@ describe("Cloudflare Worker auth, config, streaming bounds, and Durable Object l
     const bid = "unknown-empty-db-check";
     const r = await req("GET", `/api/v1/builds/${bid}`, READ_TOKEN);
     expect(r.status).toBe(404);
-    expect((r.json["error"] as { code: string }).code).toBe("build_not_found");
+    const errBody = r.json["error"] as { code: string; message: string };
+    expect(errBody.code).toBe("build_not_found");
+    expect(errBody.message).toBe("build not initialized");
+    expect(errBody.message).not.toContain("build_not_found");
 
     const stub = env.BUILD_DO.get(env.BUILD_DO.idFromName(bid));
     const inspection = await runInDurableObject(stub, async (_inst, state) => {
@@ -1085,5 +1088,101 @@ describe("Cloudflare Worker auth, config, streaming bounds, and Durable Object l
     await stubDown.runAlarmAt(deleteAt);
     const finalAlarm = await runInDurableObject(stubDown, async (_inst, state) => state.storage.getAlarm());
     expect(finalAlarm).toBeNull();
+  });
+
+  it("syncs live failed and unresolved counts to BuildIndex throttled to 5 s and never skips final sync", async () => {
+    const bid = "live-counts-throttle";
+    const stub = env.BUILD_DO.get(env.BUILD_DO.idFromName(bid));
+    let now = Date.now();
+
+    const initR = await stub.init(
+      bid,
+      makeInitBody({
+        config: { machines: 1, lease_ttl_ms: 30_000, build_timeout_ms: 300_000, max_attempts: 1, max_batch: 1 },
+        tests: ["t/1.py", "t/2.py", "t/3.py", "t/4.py"],
+        predictions_ms: [400, 300, 200, 100],
+      }),
+      now,
+    );
+    expect(initR.status).toBe(200);
+
+    const reportOne = async (reqID: string, outcome: "failed" | "error" | "passed", atMS: number) => {
+      const l = JSON.parse(
+        (await stub.lease(JSON.stringify({ version: 1, runner_id: "r1", machine_index: 0, request_id: reqID }), atMS))
+          .body,
+      ) as { lease_id: number; attempts: { attempt_id: string; test_index: number; generation: number }[] };
+      const a = l.attempts[0]!;
+      const rep = await stub.report(
+        JSON.stringify({
+          version: 1,
+          runner_id: "r1",
+          lease_id: l.lease_id,
+          results: [
+            {
+              attempt_id: a.attempt_id,
+              test_index: a.test_index,
+              generation: a.generation,
+              outcome,
+              timed: outcome === "passed",
+              duration_ms: outcome === "passed" ? 50 : 0,
+            },
+          ],
+        }),
+        atMS,
+      );
+      expect(rep.status).toBe(200);
+    };
+
+    const getIndexRow = async () => {
+      const list = await req("GET", "/api/v1/builds", READ_TOKEN);
+      return (
+        list.json["builds"] as {
+          build_id: string;
+          verdict: string;
+          failed_count: number;
+          unresolved_count: number;
+        }[]
+      ).find((b) => b.build_id === bid);
+    };
+
+    // 1) Past 5 s after init: first failure syncs live while build is still running.
+    now += 6_000;
+    await reportOne("q1", "failed", now);
+    await expect
+      .poll(async () => {
+        const row = await getIndexRow();
+        return row ? `${row.verdict}:${row.failed_count}:${row.unresolved_count}` : "missing";
+      })
+      .toBe("running:1:0");
+
+    // 2) Only 2 s later (< 5 s throttle): second failure (error with max_attempts=1 -> unresolved)
+    // must NOT trigger another BuildIndex upsert while still running.
+    now += 2_000;
+    await reportOne("q2", "error", now);
+    const rowThrottled = await getIndexRow();
+    expect(rowThrottled?.verdict).toBe("running");
+    expect(rowThrottled?.failed_count).toBe(1);
+    expect(rowThrottled?.unresolved_count).toBe(0);
+
+    // 3) Advance 3 s more (5 s since last sync): the lease at t+5s flushes q2's
+    // pending unresolved count (running:1:1), and q3's report at the same timestamp
+    // is throttled by the fresh 5 s window.
+    now += 3_000;
+    await reportOne("q3", "failed", now);
+    await expect
+      .poll(async () => {
+        const row = await getIndexRow();
+        return row ? `${row.verdict}:${row.failed_count}:${row.unresolved_count}` : "missing";
+      })
+      .toBe("running:1:1");
+
+    // 4) Only 1 s later (< 5 s throttle): last test fails and finishes the build.
+    // Final state must NEVER be skipped by the throttle and includes both q3 and q4.
+    now += 1_000;
+    await reportOne("q4", "failed", now);
+    const rowFinal = await getIndexRow();
+    expect(rowFinal?.verdict).toBe("failed");
+    expect(rowFinal?.failed_count).toBe(3);
+    expect(rowFinal?.unresolved_count).toBe(1);
   });
 });

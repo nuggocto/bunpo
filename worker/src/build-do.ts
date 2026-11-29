@@ -23,7 +23,7 @@ import {
   parseSerializedDeadlines,
   stateVerdict,
 } from "./core/index.ts";
-import type { IndexEntry } from "./index-core.ts";
+import { type IndexEntry, INDEX_NAME } from "./index-core.ts";
 import {
   type WireError,
   parseHeartbeatBody,
@@ -35,10 +35,10 @@ import {
 
 const CATALOG_CHUNK_SIZE = 1_000;
 export const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const INDEX_COUNT_SYNC_INTERVAL_MS = 5_000;
 export const INDEX_RETRY_INTERVAL_MS = 60_000;
 export const MAX_INDEX_RETRY_DELAY_MS = 60 * 60 * 1000;
 export const MAX_INDEX_ALARM_RETRIES = 8;
-const INDEX_NAME = "global";
 
 export interface DoHttpReply {
   status: number;
@@ -53,6 +53,8 @@ interface CatalogChunkPayload {
 interface IndexSyncState {
   verdict: Verdict;
   has_conflicts: boolean;
+  failed_count?: number;
+  unresolved_count?: number;
 }
 
 function errReply(err: WireError): DoHttpReply {
@@ -74,8 +76,12 @@ export class BuildDO extends DurableObject<Env> {
   private readonly deadlines = new LeaseDeadlineTracker();
   private indexSynced: IndexSyncState | null = null;
   private indexRetryAttempts = 0;
-  private lastIndexAttemptMS = 0;
-  private indexSyncInFlight = false;
+  private lastIndexAttemptMS: number | null = null;
+  private lastIndexAttemptFailed = false;
+  // Index syncs run one at a time: two upserts in flight could reach BuildIndex
+  // out of order and leave an older entry (e.g. "running") over the final one.
+  private indexSyncTail: Promise<void> = Promise.resolve();
+  private indexSyncPending = 0;
   private readonly maxTests: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -111,8 +117,8 @@ export class BuildDO extends DurableObject<Env> {
     this.deadlines.clear();
     this.indexSynced = null;
     this.indexRetryAttempts = 0;
-    this.lastIndexAttemptMS = 0;
-    this.indexSyncInFlight = false;
+    this.lastIndexAttemptMS = null;
+    this.lastIndexAttemptFailed = false;
   }
 
   private ensureSchema(): void {
@@ -207,7 +213,12 @@ export class BuildDO extends DurableObject<Env> {
       } else if (row.k === "index_synced") {
         const parsed = JSON.parse(row.v) as Partial<IndexSyncState>;
         if (typeof parsed.verdict === "string" && typeof parsed.has_conflicts === "boolean") {
-          this.indexSynced = { verdict: parsed.verdict as Verdict, has_conflicts: parsed.has_conflicts };
+          this.indexSynced = {
+            verdict: parsed.verdict as Verdict,
+            has_conflicts: parsed.has_conflicts,
+            ...(typeof parsed.failed_count === "number" ? { failed_count: parsed.failed_count } : {}),
+            ...(typeof parsed.unresolved_count === "number" ? { unresolved_count: parsed.unresolved_count } : {}),
+          };
         }
       } else if (row.k === "index_retry_attempts") {
         const n = Number(row.v);
@@ -247,7 +258,12 @@ export class BuildDO extends DurableObject<Env> {
     }
     const verdict = stateVerdict(this.state);
     const hasConflicts = this.state.conflicts.length > 0;
-    return this.indexSynced.verdict !== verdict || this.indexSynced.has_conflicts !== hasConflicts;
+    return (
+      this.indexSynced.verdict !== verdict ||
+      this.indexSynced.has_conflicts !== hasConflicts ||
+      this.indexSynced.failed_count !== this.state.counts.failed ||
+      this.indexSynced.unresolved_count !== this.state.counts.unresolved
+    );
   }
 
   private buildIndexEntry(): IndexEntry {
@@ -271,18 +287,37 @@ export class BuildDO extends DurableObject<Env> {
     };
   }
 
-  private async trySyncIndex(nowMS: number): Promise<boolean> {
+  private trySyncIndex(nowMS: number): Promise<boolean> {
+    this.lastIndexAttemptMS = nowMS;
+    this.indexSyncPending++;
+    const run = this.indexSyncTail.then(() => this.syncIndexOnce());
+    this.indexSyncTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.finally(() => {
+      this.indexSyncPending--;
+    });
+  }
+
+  // Builds the entry when its turn comes, so the last sync always carries the
+  // latest state.
+  private async syncIndexOnce(): Promise<boolean> {
     if (!this.state.initialized) {
       return true;
     }
-    this.lastIndexAttemptMS = nowMS;
-    this.indexSyncInFlight = true;
     const entry = this.buildIndexEntry();
     try {
       const idx = this.env.BUILD_INDEX.get(this.env.BUILD_INDEX.idFromName(INDEX_NAME));
       await idx.upsert(entry);
 
-      const synced: IndexSyncState = { verdict: entry.verdict, has_conflicts: entry.has_conflicts };
+      this.lastIndexAttemptFailed = false;
+      const synced: IndexSyncState = {
+        verdict: entry.verdict,
+        has_conflicts: entry.has_conflicts,
+        failed_count: entry.failed_count,
+        unresolved_count: entry.unresolved_count,
+      };
       if (this.state.initialized && this.state.buildID === entry.build_id) {
         const hadRetries = this.indexRetryAttempts > 0;
         this.ensureSchema();
@@ -298,10 +333,9 @@ export class BuildDO extends DurableObject<Env> {
       }
       return true;
     } catch {
+      this.lastIndexAttemptFailed = true;
       // Leave indexSynced at its last confirmed state; alarm backoff or next wake repairs it.
       return false;
-    } finally {
-      this.indexSyncInFlight = false;
     }
   }
 
@@ -329,16 +363,20 @@ export class BuildDO extends DurableObject<Env> {
   }
 
   private scheduleBackgroundIndexSync(nowMS: number): void {
-    if (!this.needsIndexSync() || this.indexSyncInFlight) {
+    if (!this.needsIndexSync() || this.indexSyncPending > 0) {
       return;
     }
-    if (this.lastIndexAttemptMS !== 0 && nowMS - this.lastIndexAttemptMS < INDEX_RETRY_INTERVAL_MS) {
+    const intervalMS = this.lastIndexAttemptFailed
+      ? INDEX_RETRY_INTERVAL_MS
+      : INDEX_COUNT_SYNC_INTERVAL_MS;
+    if (this.lastIndexAttemptMS !== null && nowMS - this.lastIndexAttemptMS < intervalMS) {
       return;
     }
+    const hadRetries = this.indexRetryAttempts > 0;
     this.lastIndexAttemptMS = nowMS;
     this.ctx.waitUntil(
       this.trySyncIndex(nowMS).then(async (ok) => {
-        if (ok) {
+        if (ok && hadRetries) {
           const expected = this.expectedAlarmMS();
           if (expected !== null) {
             await this.ctx.storage.setAlarm(expected);

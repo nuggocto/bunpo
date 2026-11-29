@@ -3,6 +3,7 @@ import { BuildDO } from "./build-do.ts";
 import { BuildIndex } from "./build-index.ts";
 import { parseMaxTests } from "./config.ts";
 import { ErrCodeInvalidRequest, ProtocolVersion, validBuildID } from "./core/index.ts";
+import { INDEX_NAME } from "./index-core.ts";
 import {
   ErrCodeForbidden,
   ErrCodeMethodNotAllowed,
@@ -23,7 +24,6 @@ import {
 
 export { BuildDO, BuildIndex };
 
-const INDEX_NAME = "global";
 const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

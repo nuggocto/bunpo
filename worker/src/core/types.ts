@@ -42,10 +42,14 @@ export class QueueError extends Error {
   readonly code: string;
 
   constructor(httpStatus: number, code: string, message: string) {
-    super(`${code} (${httpStatus}): ${message}`);
+    super(message);
     this.name = "QueueError";
     this.httpStatus = httpStatus;
     this.code = code;
+  }
+
+  override toString(): string {
+    return `${this.code} (${this.httpStatus}): ${this.message}`;
   }
 }
 
