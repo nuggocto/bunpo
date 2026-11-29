@@ -76,6 +76,13 @@ type machineRun struct {
 }
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "benchmark:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	bunpo := flag.String("bunpo", "bin/bunpo", "path to the bunpo binary")
 	pytest := flag.String("pytest", "pytest", "path to pytest")
 	runs := flag.Int("runs", 3, "runs per suite; the first has no history")
@@ -83,24 +90,24 @@ func main() {
 	flag.Parse()
 
 	if *runs < 1 {
-		fail(fmt.Errorf("-runs must be at least 1, got %d", *runs))
+		return fmt.Errorf("-runs must be at least 1, got %d", *runs)
 	}
 
 	b, err := filepath.Abs(*bunpo)
 	if err != nil {
-		fail(err)
+		return err
 	}
 
 	work, err := os.MkdirTemp("", "bunpo-benchmark")
 	if err != nil {
-		fail(err)
+		return err
 	}
 	defer os.RemoveAll(work)
 
 	var report bytes.Buffer
 	setup, err := measureSetup(work, *pytest)
 	if err != nil {
-		fail(err)
+		return err
 	}
 
 	writeHeader(&report, *runs, setup)
@@ -108,25 +115,18 @@ func main() {
 	for _, s := range suites {
 		results, err := runSuite(filepath.Join(work, s.name), s, b, *pytest, *runs)
 		if err != nil {
-			fail(fmt.Errorf("%s: %w", s.name, err))
+			return fmt.Errorf("%s: %w", s.name, err)
 		}
 
 		writeSuite(&report, s, results)
 	}
 
 	if *out == "" {
-		os.Stdout.Write(report.Bytes())
-		return
+		_, err := os.Stdout.Write(report.Bytes())
+		return err
 	}
 
-	if err := os.WriteFile(*out, report.Bytes(), 0o644); err != nil {
-		fail(err)
-	}
-}
-
-func fail(err error) {
-	fmt.Fprintln(os.Stderr, "benchmark:", err)
-	os.Exit(1)
+	return os.WriteFile(*out, report.Bytes(), 0o644)
 }
 
 // runSuite writes the suite, then for each run splits it, runs every
