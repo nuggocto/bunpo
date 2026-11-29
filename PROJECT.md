@@ -389,8 +389,10 @@ Practical improvements driven by real CI usage, in this order:
 2. Give each run an ID, taken from the same CI environment variables (an
    explicit flag overrides it), that `split` writes into the manifest and
    `record` carries into the run report. `verify` and `merge` reject files from
-   another run, and `merge` refuses a run it has already merged. This closes
-   three ways an earlier report can still count today: a `merge` interrupted
+   another run, and `merge` refuses a run it has already merged. `merge` saves
+   the merged run's ID inside `timings.json`, in the same write as the timings,
+   so a merge that stops before deleting the reports is safe to retry. This
+   closes three ways an earlier report can still count today: a `merge` interrupted
    between saving `timings.json` and deleting the reports, leftover files from
    a failed run in a reused directory, and re-running a final job that already
    saved its timings.
