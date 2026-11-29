@@ -5,6 +5,7 @@ package junit
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -103,7 +104,7 @@ func read(r io.Reader, src Source, maxBytes int64) (Report, error) {
 	}
 
 	p := &parser{src: src, report: Report{Files: map[string]File{}}}
-	dec := xml.NewDecoder(&limitReader{r: r, max: maxBytes})
+	dec := xml.NewDecoder(stripUTF8BOM(&limitReader{r: r, max: maxBytes}))
 
 	for {
 		tok, err := dec.Token()
@@ -183,6 +184,10 @@ func (p *parser) start(t xml.StartElement) error {
 
 	// Only a direct child counts: <failure> or <skipped> inside <system-out> is text.
 	case p.inCase:
+		if name == "testcase" {
+			return fmt.Errorf("%w: nested <testcase> element", ErrInvalidReport)
+		}
+
 		if p.depth == p.caseAt+1 {
 			switch name {
 			case "failure", "error":
@@ -283,7 +288,7 @@ func ReadLines(r io.Reader) (Report, error) {
 func readLines(r io.Reader, maxBytes int64, maxLines int) (Report, error) {
 	report := Report{Files: map[string]File{}}
 
-	sc := bufio.NewScanner(&limitReader{r: r, max: maxBytes})
+	sc := bufio.NewScanner(stripUTF8BOM(&limitReader{r: r, max: maxBytes}))
 	sc.Buffer(make([]byte, 0, 64<<10), 64<<10)
 
 	for line := 1; sc.Scan(); line++ {
@@ -412,7 +417,21 @@ func attr(t xml.StartElement, name string) string {
 	return ""
 }
 
-var errTooLarge = errors.New("report is over the size limit")
+var (
+	utf8BOM     = []byte{0xEF, 0xBB, 0xBF}
+	errTooLarge = errors.New("report is over the size limit")
+)
+
+// stripUTF8BOM removes at most one leading UTF-8 BOM so reports written by
+// Windows tools decode cleanly.
+func stripUTF8BOM(r io.Reader) io.Reader {
+	br := bufio.NewReader(r)
+	if b, err := br.Peek(len(utf8BOM)); err == nil && bytes.Equal(b, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
+	}
+
+	return br
+}
 
 // limitReader reports an overflow instead of ending the input early, which
 // would surface as a confusing XML syntax error.

@@ -136,6 +136,13 @@ func TestRead(t *testing.T) {
 			src:  junit.FileAttribute,
 			want: map[string]total{},
 		},
+
+		{
+			name: "leading UTF-8 BOM is stripped before XML decoding",
+			xml:  "\xef\xbb\xbf<?xml version=\"1.0\"?>\n<testsuite><testcase file=\"a.py\" time=\"1.5\"/></testsuite>",
+			src:  junit.FileAttribute,
+			want: map[string]total{"a.py": {1500, 1, 0, false}},
+		},
 	}
 
 	for _, tc := range tests {
@@ -164,6 +171,7 @@ func TestReadRejects(t *testing.T) {
 		{"text after the root", `<testsuites/>trailing`, junit.ErrInvalidReport, "outside the root"},
 		{"not a JUnit report", `<html><body/></html>`, junit.ErrInvalidReport, "<html>"},
 		{"malformed XML", `<testsuite><testcase file="a.py"></testsuite>`, junit.ErrInvalidReport, ""},
+		{"nested testcase", `<testsuite><testcase file="a.py" time="1"><testcase file="b.py" time="1"><failure/></testcase></testcase></testsuite>`, junit.ErrInvalidReport, "nested"},
 		{"nesting too deep", strings.Repeat("<testsuite>", junit.MaxDepth+1), junit.ErrInvalidReport, "deeper"},
 
 		// Leaving out a case without a file would also leave out its failure.
@@ -206,6 +214,17 @@ func TestReadLines(t *testing.T) {
 		"tests/a.py":          {1205, 2, 0, false},
 		"tests/with space.py": {30, 1, 0, false},
 		"tests/fails.py":      {0, 1, 0, true},
+	})
+
+	bomInput := "\xef\xbb\xbftests/a.py 42\ntests/b.py -\n"
+	bomGot, err := junit.ReadLines(strings.NewReader(bomInput))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTotals(t, bomGot, map[string]total{
+		"tests/a.py": {42, 1, 0, false},
+		"tests/b.py": {0, 1, 0, true},
 	})
 }
 
