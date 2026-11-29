@@ -43,6 +43,7 @@ func TestDashboardServesFilesAndHeaders(t *testing.T) {
 		wantSub   string
 	}{
 		{"/", "text/html; charset=utf-8", dashboard.CacheHTML, `<script type="module" src="/dashboard/app.js"></script>`},
+		{"/index.html", "text/html; charset=utf-8", dashboard.CacheHTML, `<script type="module" src="/dashboard/app.js"></script>`},
 		{"/builds/release-1.2.3", "text/html; charset=utf-8", dashboard.CacheHTML, `<title>Bunpō Queue</title>`},
 		{"/builds/app.js", "text/html; charset=utf-8", dashboard.CacheHTML, `<title>Bunpō Queue</title>`},
 		{"/dashboard/app.js", "text/javascript; charset=utf-8", dashboard.CacheAsset, `Authorization`},

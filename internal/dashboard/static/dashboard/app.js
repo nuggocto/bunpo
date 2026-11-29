@@ -157,9 +157,14 @@ function signOut(message) {
   dispatchPoll({ type: "stop", reason: "signout" });
   try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore storage errors */ }
   ui.buildID = null;
+  ui.announced = "";
   resetBuildState();
   clearBuildPanels();
+  $("build-heading").textContent = "";
+  $("builds-count").textContent = "";
   $("builds-tbody").replaceChildren();
+  $("builds-empty").hidden = true;
+  $("live-status").textContent = "";
   $("token-input").value = "";
   showView("auth");
   showError(message || "");
