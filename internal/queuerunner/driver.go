@@ -106,19 +106,20 @@ func Run(ctx context.Context, cfg RunConfig) (queue.Verdict, error) {
 	batchFileAbs := filepath.Join(absDir, batchFileName)
 
 	done, err := driveMachine(ctx, m.Step, driverDeps{
-		client:        cfg.Client,
-		dirRoot:       dirRoot,
-		batchFileName: batchFileName,
-		batchFileAbs:  batchFileAbs,
-		command:       cfg.Command,
-		reportPaths:   cfg.ReportPaths,
-		readReports:   cfg.ReadReports,
-		stdout:        cfg.Stdout,
-		stderr:        cfg.Stderr,
-		killGrace:     cfg.KillGrace,
-		logInfo:       cfg.LogInfo,
-		logWarn:       cfg.LogWarn,
-		ent:           m.ent,
+		client:           cfg.Client,
+		dirRoot:          dirRoot,
+		batchFileName:    batchFileName,
+		batchFileAbs:     batchFileAbs,
+		command:          cfg.Command,
+		reportPaths:      cfg.ReportPaths,
+		readReports:      cfg.ReadReports,
+		stdout:           cfg.Stdout,
+		stderr:           cfg.Stderr,
+		killGrace:        cfg.KillGrace,
+		heartbeatTimeout: time.Duration(m.hbIntervalMS) * time.Millisecond,
+		logInfo:          cfg.LogInfo,
+		logWarn:          cfg.LogWarn,
+		ent:              m.ent,
 	})
 	// driveMachine waits for any child command to exit before returning, so it
 	// is safe to remove this runner's batch file on both success and error.
@@ -165,19 +166,20 @@ func RunStatus(ctx context.Context, cfg StatusConfig) (StatusResult, error) {
 }
 
 type driverDeps struct {
-	client        *queueapi.Client
-	dirRoot       *os.Root
-	batchFileName string
-	batchFileAbs  string
-	command       []string
-	reportPaths   []string
-	readReports   func(paths []string) (map[string]junit.File, error)
-	stdout        io.Writer
-	stderr        io.Writer
-	killGrace     time.Duration
-	logInfo       func(format string, a ...any)
-	logWarn       func(format string, a ...any)
-	ent           Entropy
+	client           *queueapi.Client
+	dirRoot          *os.Root
+	batchFileName    string
+	batchFileAbs     string
+	command          []string
+	reportPaths      []string
+	readReports      func(paths []string) (map[string]junit.File, error)
+	stdout           io.Writer
+	stderr           io.Writer
+	killGrace        time.Duration
+	heartbeatTimeout time.Duration
+	logInfo          func(format string, a ...any)
+	logWarn          func(format string, a ...any)
+	ent              Entropy
 }
 
 type runningCmd struct {
@@ -274,7 +276,7 @@ func driveMachine(ctx context.Context, step func(nowMS int64, ev Event) []Action
 
 				go func() {
 					defer wg.Done()
-					resp := doRequest(opCtx, d.client, req)
+					resp := doRequest(opCtx, d.client, req, d.heartbeatTimeout)
 					post(Event{Kind: EvResponse, OpID: opID, Resp: resp})
 				}()
 
@@ -283,10 +285,8 @@ func driveMachine(ctx context.Context, step func(nowMS int64, ev Event) []Action
 					return fmt.Errorf("writing batch file: %w", err)
 				}
 
-				if a.ClearReports {
-					if err := removeReportFiles(d.reportPaths); err != nil {
-						return fmt.Errorf("removing old report file: %w", err)
-					}
+				if err := removeReportFiles(d.reportPaths); err != nil {
+					return fmt.Errorf("removing old report file: %w", err)
 				}
 
 				cmd := exec.Command(d.command[0], d.command[1:]...)
@@ -384,7 +384,7 @@ func driveMachine(ctx context.Context, step func(nowMS int64, ev Event) []Action
 	return *doneAction, nil
 }
 
-func doRequest(ctx context.Context, client *queueapi.Client, req Request) Response {
+func doRequest(ctx context.Context, client *queueapi.Client, req Request, hbTimeout time.Duration) Response {
 	switch req.Kind {
 	case ReqInit:
 		r, err := client.Init(ctx, *req.Init)
@@ -403,8 +403,22 @@ func doRequest(ctx context.Context, client *queueapi.Client, req Request) Respon
 		return Response{Kind: req.Kind, Lease: &r}
 
 	case ReqHeartbeat:
-		r, err := client.Heartbeat(ctx, req.BuildID, *req.Heartbeat)
+		reqCtx := ctx
+		var cancel context.CancelFunc
+		if hbTimeout > 0 {
+			// Bound each heartbeat to one heartbeat interval so a stalled
+			// connection triggers retries instead of waiting out the 30 s client
+			// timeout past the lease TTL.
+			reqCtx, cancel = context.WithTimeout(ctx, hbTimeout)
+			defer cancel()
+		}
+
+		r, err := client.Heartbeat(reqCtx, req.BuildID, *req.Heartbeat)
 		if err != nil {
+			if ctx.Err() == nil && errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+				err = queueapi.NewTransportError(fmt.Sprintf("heartbeat request timed out after %s", hbTimeout))
+			}
+
 			return Response{Kind: req.Kind, Err: err}
 		}
 

@@ -1314,9 +1314,7 @@ func (w *simWorld) stepRunner(r *simRunner, ev queuerunner.Event) error {
 				kind: seTimer, runnerIdx: r.id, statusIdx: -1, timerKind: a.TimerKind, timerGen: a.TimerGen,
 			})
 		case queuerunner.ActStartCommand:
-			if a.ClearReports {
-				r.reportOnDisk = nil
-			}
+			r.reportOnDisk = nil
 
 			r.runningLeaseID = a.LeaseID
 			r.cmdStopped = false

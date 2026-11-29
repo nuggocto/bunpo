@@ -25,6 +25,7 @@ const (
 	DefaultRetryBaseMS    int64 = 200
 	DefaultRetryMaxWaitMS int64 = 5_000
 	MinHeartbeatTickMS    int64 = 20
+	MaxLeaseWaitMS        int64 = 60_000
 )
 
 // Entropy supplies IDs and retry jitter. Production uses cryptoEntropy;
@@ -113,7 +114,6 @@ func (r *retryState) nextDelay(nowMS int64, cfg RetryConfig, ent Entropy) (int64
 // the leased batch. The batch has already been reported as error to the server.
 type ExtraFilesError struct {
 	Extra []string
-	Total int
 }
 
 func (e *ExtraFilesError) Error() string {
@@ -201,7 +201,7 @@ const (
 	ActSend ActionKind = iota + 1
 	ActSetTimer
 	ActCancelTimer
-	ActStartCommand
+	ActStartCommand // clears prior report files before running the batch command
 	ActStopCommand
 	ActReadReports
 	ActLogInfo
@@ -211,21 +211,20 @@ const (
 
 // Action is one side effect emitted by a sans-I/O machine.
 type Action struct {
-	Kind         ActionKind
-	OpID         uint64
-	Req          Request
-	TimerKind    TimerKind
-	TimerGen     uint64
-	AtMS         int64
-	LeaseID      int64
-	Attempts     []queue.LeasedAttemptView
-	ClearReports bool
-	Message      string
-	Verdict      queue.Verdict
-	Status       *queueapi.StatusResponse
-	Report       *manifest.RunReport
-	HasReport    bool
-	Err          error
+	Kind      ActionKind
+	OpID      uint64
+	Req       Request
+	TimerKind TimerKind
+	TimerGen  uint64
+	AtMS      int64
+	LeaseID   int64
+	Attempts  []queue.LeasedAttemptView
+	Message   string
+	Verdict   queue.Verdict
+	Status    *queueapi.StatusResponse
+	Report    *manifest.RunReport
+	HasReport bool
+	Err       error
 }
 
 // WorkerConfig configures a sans-I/O live-queue worker Machine.
@@ -262,10 +261,11 @@ const (
 // running across report reads and Report retries, while OpID and TimerGen
 // fencing discards delayed or duplicated responses from prior states.
 type Machine struct {
-	cfg      WorkerConfig
-	retryCfg RetryConfig
-	ent      Entropy
-	runnerID string
+	cfg        WorkerConfig
+	knownTests map[string]struct{}
+	retryCfg   RetryConfig
+	ent        Entropy
+	runnerID   string
 
 	phase workerPhase
 
@@ -302,10 +302,16 @@ func NewMachine(cfg WorkerConfig) (*Machine, error) {
 		ent = cryptoEntropy{}
 	}
 
+	knownTests := make(map[string]struct{}, len(cfg.Tests))
+	for _, test := range cfg.Tests {
+		knownTests[test] = struct{}{}
+	}
+
 	hbInterval := max(cfg.Config.LeaseTTLMS/3, MinHeartbeatTickMS)
 	hbRetry := max(min(hbInterval/2, 1000), 15)
 	return &Machine{
 		cfg:          cfg,
+		knownTests:   knownTests,
 		retryCfg:     cfg.Retry.normalized(),
 		ent:          ent,
 		runnerID:     ent.Hex16(),
@@ -618,7 +624,7 @@ func (m *Machine) handleForegroundResponse(nowMS int64, resp Response) []Action 
 				return m.fail(fmt.Errorf("invalid wait retry_after_ms %d", lease.RetryAfterMS))
 			}
 
-			wait := lease.RetryAfterMS
+			wait := min(lease.RetryAfterMS, MaxLeaseWaitMS)
 			if jitterMax := wait / 4; jitterMax > 0 {
 				wait += m.ent.Int64N(jitterMax + 1)
 			}
@@ -627,6 +633,12 @@ func (m *Machine) handleForegroundResponse(nowMS int64, resp Response) []Action 
 			return []Action{m.setForegroundTimer(nowMS + wait)}
 
 		case queue.LeaseGranted:
+			for _, a := range lease.Attempts {
+				if _, ok := m.knownTests[a.Test]; !ok {
+					return m.fail(fmt.Errorf("server leased unknown test %q not in this runner's test list", a.Test))
+				}
+			}
+
 			m.curLease = lease
 			m.curResults = nil
 			m.curExtraErr = nil
@@ -634,7 +646,7 @@ func (m *Machine) handleForegroundResponse(nowMS int64, resp Response) []Action 
 			m.resetHeartbeatRetry()
 			m.phase = phaseRunningCmd
 			return []Action{
-				{Kind: ActStartCommand, LeaseID: lease.LeaseID, Attempts: lease.Attempts, ClearReports: true},
+				{Kind: ActStartCommand, LeaseID: lease.LeaseID, Attempts: lease.Attempts},
 				m.setHeartbeatTimer(nowMS + m.hbIntervalMS),
 			}
 
@@ -1050,7 +1062,7 @@ func mapOutcomes(
 
 	if len(extra) > 0 {
 		slices.Sort(extra)
-		return errorAll(), &ExtraFilesError{Extra: extra, Total: len(files)}
+		return errorAll(), &ExtraFilesError{Extra: extra}
 	}
 
 	anySiblingFailed := false

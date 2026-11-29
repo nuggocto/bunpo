@@ -1,9 +1,13 @@
 package queuerunner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"math"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -12,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -804,5 +809,202 @@ func TestStatusMachinePassedToUnresolvedRefetchesStatus(t *testing.T) {
 	})
 	if len(acts) != 1 || acts[0].Kind != ActDone || acts[0].Verdict != queue.VerdictUnresolved || acts[0].HasReport {
 		t.Fatalf("done = %+v; want unresolved without report", acts)
+	}
+}
+
+func startLeasingMachine(t *testing.T, tests []string) (*Machine, uint64) {
+	t.Helper()
+	preds := make([]*int64, len(tests))
+	m, err := NewMachine(WorkerConfig{
+		BuildID:       "lease-check-build",
+		Config:        queue.Config{Machines: 1, LeaseTTLMS: 10_000, BuildTimeoutMS: 600_000, MaxAttempts: 2, MaxBatch: 1},
+		Tests:         tests,
+		PredictionsMS: preds,
+		Format:        "junit",
+		Entropy:       &fixedEntropy{},
+	})
+	if err != nil {
+		t.Fatalf("NewMachine: %v", err)
+	}
+
+	acts := m.Step(0, Event{Kind: EvStart})
+	acts = m.Step(10, Event{
+		Kind: EvResponse,
+		OpID: acts[0].OpID,
+		Resp: Response{Kind: ReqInit, Init: &queueapi.InitResponse{
+			BuildID: "lease-check-build", Created: true, Verdict: queue.VerdictRunning, TestCount: len(tests), DeadlineMS: 600_000,
+		}},
+	})
+	for _, a := range acts {
+		if a.Kind == ActSend && a.Req.Kind == ReqLease {
+			return m, a.OpID
+		}
+	}
+
+	t.Fatalf("init actions = %+v; want ReqLease", acts)
+	return nil, 0
+}
+
+func TestMachineLeaseWaitCapsRetryAfter(t *testing.T) {
+	m, leaseOp := startLeasingMachine(t, []string{"tests/a.py"})
+
+	const nowMS int64 = 1_000
+	acts := m.Step(nowMS, Event{
+		Kind: EvResponse,
+		OpID: leaseOp,
+		Resp: Response{Kind: ReqLease, Lease: &queueapi.LeaseResponse{
+			Status:       queue.LeaseWait,
+			RetryAfterMS: math.MaxInt64,
+		}},
+	})
+	if len(acts) != 1 || acts[0].Kind != ActSetTimer || acts[0].TimerKind != TimerForeground {
+		t.Fatalf("wait actions = %+v; want single foreground timer", acts)
+	}
+
+	delay := acts[0].AtMS - nowMS
+	if acts[0].AtMS <= nowMS || delay < 60_000 || delay > 75_000 {
+		t.Fatalf("wait timer AtMS = %d (delay=%d); want capped delay in [60000, 75000]", acts[0].AtMS, delay)
+	}
+}
+
+func TestMachineRejectsUnknownLeasedTest(t *testing.T) {
+	m, leaseOp := startLeasingMachine(t, []string{"tests/a.py"})
+
+	acts := m.Step(20, Event{
+		Kind: EvResponse,
+		OpID: leaseOp,
+		Resp: Response{Kind: ReqLease, Lease: &queueapi.LeaseResponse{
+			Status:     queue.LeaseGranted,
+			LeaseID:    1,
+			DeadlineMS: 10_020,
+			Attempts:   []queue.LeasedAttemptView{{AttemptID: "0.1", TestIndex: 0, Generation: 1, Test: "tests/unknown.py"}},
+		}},
+	})
+
+	var doneAct *Action
+	for _, a := range acts {
+		if a.Kind == ActStartCommand {
+			t.Fatalf("started command for unknown test: %+v", a)
+		}
+		if a.Kind == ActDone {
+			cp := a
+			doneAct = &cp
+		}
+	}
+	if doneAct == nil || doneAct.Err == nil || !strings.Contains(doneAct.Err.Error(), "tests/unknown.py") {
+		t.Fatalf("actions = %+v; want ActDone with error naming tests/unknown.py", acts)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func jsonHTTPResponse(body string) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{queueapi.ContentTypeJSON}},
+		Body:       io.NopCloser(bytes.NewBufferString(body)),
+	}
+}
+
+func TestDriverHeartbeatTimeoutTriggersRetry(t *testing.T) {
+	dir := t.TempDir()
+	waitFile := filepath.Join(dir, "finish-child")
+	t.Setenv("BUNPO_DRIVER_TEST_WAIT", waitFile)
+
+	var hbCalls atomic.Int32
+	var nonHBShortDeadline atomic.Bool
+	var firstHBCanceled atomic.Bool
+	var firstHBStart atomic.Int64
+	var retryElapsedNS atomic.Int64
+
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/init"):
+			if dl, ok := req.Context().Deadline(); ok && time.Until(dl) < 10*time.Second {
+				nonHBShortDeadline.Store(true)
+			}
+			return jsonHTTPResponse(`{"version":1,"build_id":"hb-timeout","created":true,"digest":"abc","verdict":"running","test_count":1,"deadline_ms":600000}`), nil
+
+		case strings.HasSuffix(req.URL.Path, "/lease"):
+			if dl, ok := req.Context().Deadline(); ok && time.Until(dl) < 10*time.Second {
+				nonHBShortDeadline.Store(true)
+			}
+			return jsonHTTPResponse(`{"version":1,"status":"leased","lease_id":1,"deadline_ms":600000,"attempts":[{"attempt_id":"0.1","test_index":0,"generation":1,"test":"tests/a.py"}],"retry_after_ms":0}`), nil
+
+		case strings.HasSuffix(req.URL.Path, "/heartbeat"):
+			call := hbCalls.Add(1)
+			if call == 1 {
+				firstHBStart.Store(time.Now().UnixNano())
+				// Simulate a stalled heartbeat: block until its per-request context expires.
+				<-req.Context().Done()
+				if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+					firstHBCanceled.Store(true)
+				}
+				return nil, req.Context().Err()
+			}
+			if call == 2 {
+				retryElapsedNS.Store(time.Now().UnixNano() - firstHBStart.Load())
+			}
+			// Second heartbeat (the retry) succeeds and releases the child helper.
+			_ = os.WriteFile(waitFile, []byte("ok"), 0o600)
+			return jsonHTTPResponse(`{"version":1,"held":true,"deadline_ms":600000,"verdict":"running"}`), nil
+
+		case strings.HasSuffix(req.URL.Path, "/report"):
+			if dl, ok := req.Context().Deadline(); ok && time.Until(dl) < 10*time.Second {
+				nonHBShortDeadline.Store(true)
+			}
+			return jsonHTTPResponse(`{"version":1,"verdict":"passed","results":[{"attempt_id":"0.1","test_index":0,"generation":1,"disposition":"accepted"}]}`), nil
+
+		default:
+			t.Errorf("unexpected request path %s", req.URL.Path)
+			return nil, errors.New("unexpected path")
+		}
+	})
+
+	client, err := queueapi.NewClient(queueapi.ClientConfig{
+		BaseURL:    "http://127.0.0.1:1",
+		Token:      "write-secret-token-0123456789abcdef",
+		HTTPClient: &http.Client{Transport: rt, Timeout: 30 * time.Second},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the outer test context well below the 30 s HTTP client timeout, with
+	// headroom for race-instrumented child startup.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	verdict, err := Run(ctx, RunConfig{
+		Client:        client,
+		BuildID:       "hb-timeout",
+		Config:        queue.Config{Machines: 1, LeaseTTLMS: 90, BuildTimeoutMS: 30_000, MaxAttempts: 2, MaxBatch: 1},
+		Tests:         []string{"tests/a.py"},
+		PredictionsMS: []*int64{nil},
+		Dir:           dir,
+		Command:       []string{os.Args[0], "-test.run=^TestDriverChildHelper$"},
+		ReportPaths:   []string{filepath.Join(dir, "times.txt")},
+		Format:        "lines",
+		ReadReports: func([]string) (map[string]junit.File, error) {
+			return map[string]junit.File{"tests/a.py": {Seconds: ratMS(10), Cases: 1}}, nil
+		},
+		KillGrace: 100 * time.Millisecond,
+	})
+	if err != nil || verdict != queue.VerdictPassed {
+		t.Fatalf("Run = (%q, %v) (hbCalls=%d); want (passed, nil) with heartbeat retry", verdict, err, hbCalls.Load())
+	}
+	if hbCalls.Load() < 2 {
+		t.Fatalf("hbCalls = %d; want >= 2 (stalled first heartbeat must be abandoned and retried)", hbCalls.Load())
+	}
+	if !firstHBCanceled.Load() {
+		t.Fatalf("first heartbeat was not canceled by per-request deadline")
+	}
+	if elapsed := time.Duration(retryElapsedNS.Load()); elapsed > 2*time.Second {
+		t.Fatalf("heartbeat retry took %s; want abandonment near the 30ms heartbeat interval", elapsed)
+	}
+	if nonHBShortDeadline.Load() {
+		t.Fatalf("non-heartbeat request unexpectedly received a short per-request context deadline")
 	}
 }
