@@ -166,8 +166,8 @@ jobs:
           restore-keys: bunpo-timings-
       - name: test this machine's packages
         env:
-          INDEX: ${{ strategy.job-index }}
-          TOTAL: ${{ strategy.job-total }}
+          BUNPO_INDEX: ${{ strategy.job-index }}
+          BUNPO_TOTAL: ${{ strategy.job-total }}
         run: scripts/dogfood.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

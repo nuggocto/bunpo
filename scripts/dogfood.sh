@@ -3,7 +3,7 @@
 # Go package with tests is one test file to Bunpō, named by its directory.
 #
 #   scripts/dogfood.sh packages     print every package directory with tests
-#   INDEX=0 TOTAL=2 scripts/dogfood.sh
+#   BUNPO_INDEX=0 BUNPO_TOTAL=2 scripts/dogfood.sh
 #                                   split, run this machine's share, record
 set -euo pipefail
 
@@ -18,16 +18,14 @@ if [ "${1:-}" = packages ]; then
 	exit 0
 fi
 
-: "${INDEX:?}" "${TOTAL:?}"
-
-packages | bunpo split --index "$INDEX" --total "$TOTAL" >mine.txt
+packages | bunpo split >mine.txt
 
 mine=()
 while IFS= read -r dir; do mine+=("./$dir"); done <mine.txt
 
 # Given no packages, go test would test the current directory instead.
 if [ "${#mine[@]}" -eq 0 ]; then
-	bunpo record --index "$INDEX"
+	bunpo record
 	exit 0
 fi
 
@@ -43,5 +41,5 @@ jq -r --arg prefix "$module/" \
 	 else "\(.Package | ltrimstr($prefix)) -" end' \
 	go-test.json >times.txt
 
-bunpo record --index "$INDEX" --format lines times.txt
+bunpo record --format lines times.txt
 exit "$status"
