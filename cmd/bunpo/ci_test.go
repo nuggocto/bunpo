@@ -364,13 +364,17 @@ func TestCIQueueMixedFleetAndStatusIgnoresBadEnv(t *testing.T) {
 
 	// Mixed fleet: GitLab runs parallel: 2 (CI_NODE_TOTAL=2) but --total 4 is explicit.
 	// Must succeed without error, drop the GitLab machine index, and log why.
-	dir := t.TempDir()
-	repPath := filepath.Join(dir, "rep.lines")
-	script := filepath.Join(dir, "run.sh")
-	put(t, script, []byte("#!/bin/sh\nawk '{print $0 \" 10\"}' \"$BUNPO_TESTS_FILE\" > "+repPath+"\n"))
-	if err := os.Chmod(script, 0o755); err != nil {
+	// The batch command is this test binary's helper process, which works on
+	// every platform (a shell script would not run on Windows).
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+
+	t.Setenv("BUNPO_E2E_HELPER", "pass")
+	dir := t.TempDir()
+	repPath := filepath.Join(dir, "rep.xml")
+	t.Setenv("BUNPO_E2E_REPORT", repPath)
 
 	code, _, stderr := bunpoEnv(t, map[string]string{
 		"BUNPO_QUEUE_TOKEN": writeTok,
@@ -384,8 +388,7 @@ func TestCIQueueMixedFleetAndStatusIgnoresBadEnv(t *testing.T) {
 		"--total", "4",
 		"--lease-ttl", "1s",
 		"--report", repPath,
-		"--format", "lines",
-		"--", script,
+		"--", self, "-test.run=^TestQueueHelperProcess$",
 	)
 	if code != 0 {
 		t.Fatalf("queue mixed fleet: code=%d\nstderr:\n%s", code, stderr)
@@ -425,12 +428,8 @@ func TestCIQueueMixedFleetAndStatusIgnoresBadEnv(t *testing.T) {
 
 	// Worker mode with GitLab CI env and no --index/--total flags uses both and logs source.
 	glDir := t.TempDir()
-	glRep := filepath.Join(glDir, "rep.lines")
-	glScript := filepath.Join(glDir, "run.sh")
-	put(t, glScript, []byte("#!/bin/sh\nawk '{print $0 \" 10\"}' \"$BUNPO_TESTS_FILE\" > "+glRep+"\n"))
-	if err := os.Chmod(glScript, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	glRep := filepath.Join(glDir, "rep.xml")
+	t.Setenv("BUNPO_E2E_REPORT", glRep)
 	code, _, stderr = bunpoEnv(t, map[string]string{
 		"BUNPO_QUEUE_TOKEN": writeTok,
 		"GITLAB_CI":         "true",
@@ -442,8 +441,7 @@ func TestCIQueueMixedFleetAndStatusIgnoresBadEnv(t *testing.T) {
 		"--dir", glDir,
 		"--lease-ttl", "1s",
 		"--report", glRep,
-		"--format", "lines",
-		"--", glScript,
+		"--", self, "-test.run=^TestQueueHelperProcess$",
 	)
 	if code != 0 {
 		t.Fatalf("queue GitLab auto: code=%d\nstderr:\n%s", code, stderr)
