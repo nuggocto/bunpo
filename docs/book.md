@@ -247,6 +247,7 @@ scripts/                 release build, Action installer, server smoke test, dog
 worker/                  Cloudflare Worker + SQLite Durable Objects queue server
 cmd/bunpo/               the CLI: flags, files, messages, exit codes, --queue wrapper
 cmd/bunpo-server/        standalone live-queue HTTP server (in memory or --data DIR) + dashboard
+internal/ci/             pure CI provider and BUNPO_INDEX/BUNPO_TOTAL detection
 internal/dashboard/      embedded shared static live-queue dashboard (also served by worker/)
 internal/split/          canonical identifiers, dealing, plan, digest
 internal/timing/         timing file, median, merging, pruning
@@ -261,15 +262,15 @@ internal/sim/            deterministic single-goroutine live-queue simulator and
 
 Only `cmd/bunpo`, `cmd/bunpo-server`, `internal/queueapi` (HTTP), and
 `internal/queuerunner`'s thin driver (`driver.go`, `proc_unix.go`) touch I/O or
-the operating system. The core packages (`split`, `timing`, `junit`, `manifest`,
-`jsonfile`, `queue`) and `queuerunner`'s `Machine`/`StatusMachine` are plain
-deterministic computations on bytes and values, so every platform gets the same
-answer and the simulator drives the real code directly.
+the operating system. The core packages (`ci`, `split`, `timing`, `junit`,
+`manifest`, `jsonfile`, `queue`) and `queuerunner`'s `Machine`/`StatusMachine`
+are plain deterministic computations on bytes and values, so every platform gets
+the same answer and the simulator drives the real code directly.
 
 Imports flow one way:
 
 ```text
-cmd/bunpo        ──▶ junit, manifest, queue, queueapi, queuerunner, split, timing
+cmd/bunpo        ──▶ ci, junit, manifest, queue, queueapi, queuerunner, split, timing
 cmd/bunpo-server ──▶ dashboard, queue, queueapi
 dashboard        ──▶ queue
 queuerunner      ──▶ junit, manifest, queue, queueapi, timing
@@ -437,6 +438,49 @@ Dynamic batching starts the test runner once per leased batch instead of once
 per machine. Use static splitting for identical machines starting together (or
 fork pull requests without secrets) and the live queue for unequal, delayed, or
 preemptible runners.
+
+### Detecting machine index and total
+
+`internal/ci` reads `BUNPO_INDEX`, `BUNPO_TOTAL`, and CI provider variables
+through an injected `getenv` function with no dependency on `internal/split` or
+`internal/queue` (callers pass `MaxMachines`). It recognizes GitLab CI
+(`GITLAB_CI=true`), Buildkite (`BUILDKITE=true`), and CircleCI
+(`CIRCLECI=true`) as value-providing providers, plus GitHub Actions, Forgejo
+Actions, Woodpecker CI, and Jenkins for tailored missing-flag hints.
+
+Each command resolves `--index` and `--total` using `flag.FlagSet.Visit` so an
+explicit flag (even an invalid one like `--total 0` or `--index -1`) never
+falls back to an environment variable. Precedence per value is explicit flag >
+`BUNPO_*` > CI provider. Every value from the environment is validated as a
+strict plain decimal (empty string counts as unset; signs, leading zeros, and
+whitespace fail with exit 2 naming the variable and raw value) and folded into
+the existing stderr info line so stdout stays a clean file list.
+
+Four command-specific tradeoffs keep auto-detection predictable:
+
+- **`plan` ignores CI provider totals.** Upfront `bunpo plan` runs once,
+  outside the parallel jobs, so any provider total it sees describes the wrong
+  job. `plan` takes `--total` or `BUNPO_TOTAL` only (for example, `BUNPO_TOTAL`
+  set once at the workflow's top-level `env:` so the plan and matrix jobs share
+  it).
+- **GitLab CI without `parallel:` is treated as not detected.** GitLab always
+  sets `CI_NODE_TOTAL=1` even on non-parallel jobs and only sets
+  `CI_NODE_INDEX` (1-based) when `parallel:` is configured. Requiring
+  `CI_NODE_INDEX` avoids turning a forgotten `parallel:` into a silent
+  single-machine run and lets Bunpō print a GitLab-specific hint; raw
+  `CI_NODE_INDEX` is validated in `1..CI_NODE_TOTAL` before subtracting 1.
+- **`--queue` lets an explicit `--total` win over a differing provider total.**
+  Mixed fleets (such as separate x64 and ARM64 parallel jobs sharing one build)
+  pass a combined `--total` larger than either job's local parallelism. Rather
+  than failing like `split` does, worker mode accepts the combined total and
+  drops the provider's local machine index (printing one info line on stderr)
+  so two sub-fleets do not collide on display indices.
+- **`record` cross-checks a detected total only when the index came from the
+  environment.** Because `record` has no `--total` flag, an explicit
+  `bunpo record --index N` must still work after an explicit
+  `bunpo split --index N --total M` even if CI or `BUNPO_TOTAL` holds a
+  different count. `--status`, `verify`, and `merge` never read or validate
+  these variables at all.
 
 ## Reading test reports
 

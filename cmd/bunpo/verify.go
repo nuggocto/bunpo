@@ -9,7 +9,7 @@ import (
 	"github.com/nuggocto/bunpo/internal/manifest"
 )
 
-func cmdVerify(args []string, stdin io.Reader, _ io.Writer, con *console) error {
+func cmdVerify(args []string, stdin io.Reader, _ io.Writer, con *console, _ func(string) string) error {
 	fs := newFlags("verify", "verify [--dir DIR] < tests.txt", con)
 	dir := fs.String("dir", defaultDir, "directory holding every machine's manifest")
 

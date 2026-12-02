@@ -28,7 +28,7 @@ Run "bunpo <command> -h" or "bunpo --queue -h" for flags.
 Exit status: 0 on success, 1 when a check fails, 2 for bad usage or input.
 `
 
-type command func(args []string, stdin io.Reader, stdout io.Writer, con *console) error
+type command func(args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error
 
 var commands = map[string]command{
 	"split":  cmdSplit,
@@ -75,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return 2
 	}
 
-	err := cmd(args[1:], stdin, stdout, con)
+	err := cmd(args[1:], stdin, stdout, con, getenv)
 	return exitCode(name, err, con)
 }
 

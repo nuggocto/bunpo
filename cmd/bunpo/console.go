@@ -6,6 +6,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/nuggocto/bunpo/internal/ci"
 )
 
 // console prints Bunpō's messages on standard error. In GitHub Actions,
@@ -43,7 +45,7 @@ var (
 const reset = "\x1b[0m"
 
 func newConsole(w io.Writer, getenv func(string) string) *console {
-	c := &console{w: w, github: getenv("GITHUB_ACTIONS") == "true"}
+	c := &console{w: w, github: ci.IsGitHubActions(getenv)}
 
 	if !c.github && colorful(w, getenv) {
 		c.colors = colors256

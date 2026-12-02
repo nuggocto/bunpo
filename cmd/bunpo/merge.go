@@ -12,7 +12,7 @@ import (
 	"github.com/nuggocto/bunpo/internal/timing"
 )
 
-func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console) error {
+func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(string) string) error {
 	fs := newFlags("merge", "merge [--dir DIR]", con)
 	dir := fs.String("dir", defaultDir, "directory holding every machine's run report and the timing file")
 

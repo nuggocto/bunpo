@@ -22,8 +22,8 @@ find tests -name 'test_*.py' | bunpo split --index 0 --total 4
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--dir` | `.bunpo` | Directory for Bunpō's files |
-| `--index` | *(required)* | This machine's 0-based index (`0` to `total-1`) |
-| `--total` | *(required unless `--plan`)* | Number of parallel machines (`1` to `256`) |
+| `--index` | `BUNPO_INDEX` or CI env | This machine's 0-based index (`0` to `total-1`) |
+| `--total` | `BUNPO_TOTAL` or CI env | Number of parallel machines (`1` to `256`; optional with `--plan`, still cross-checked if set) |
 | `--plan` | `false` | Take this machine's share from `plan.json` instead of stdin |
 
 ### `bunpo plan`
@@ -37,7 +37,7 @@ find tests -name 'test_*.py' | bunpo plan --total 4
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--dir` | `.bunpo` | Directory for Bunpō's files |
-| `--total` | *(required)* | Number of parallel machines (`1` to `256`) |
+| `--total` | `BUNPO_TOTAL` | Number of parallel machines (`1` to `256`; ignores CI provider totals) |
 
 ### `bunpo record`
 
@@ -50,7 +50,7 @@ bunpo record --index 0 junit.xml
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--dir` | `.bunpo` | Directory for Bunpō's files |
-| `--index` | *(required)* | This machine's 0-based index, matching `split` |
+| `--index` | `BUNPO_INDEX` or CI env | This machine's 0-based index, matching `split` |
 | `--format` | `junit` | Report format: `junit` (JUnit XML) or `lines` (`path<ws>ms` or `path<ws>-`) |
 | `--file-from` | `file` | Where JUnit XML keeps each test's file path: `file`, `classname`, or `suite` |
 | `--path-prefix` | `""` | Relative directory prepended to every path in the reports |
@@ -101,14 +101,14 @@ bunpo --queue "$BUNPO_QUEUE_URL" --build "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --
 | `--dir` | `.bunpo` | Directory for `timings.json`, batch files, and `report-0.json` |
 | `--file-from` | `file` | Where JUnit XML keeps each test's file path: `file`, `classname`, or `suite` |
 | `--format` | `junit` | Report format: `junit` or `lines` |
-| `--index` | `-1` (omitted) | Optional machine index metadata (`0` to `255`) |
+| `--index` | `BUNPO_INDEX` or CI env (optional) | Optional machine index metadata (`0` to `255`) |
 | `--lease-ttl` | `1m0s` | Lease TTL duration (`10s` to `10m`, enforced by server) |
 | `--max-attempts` | `3` | Maximum attempts per test file (`1` to `10`) |
 | `--max-batch` | `200` | Maximum test files per lease (`1` to `200`) |
 | `--path-prefix` | `""` | Relative directory prepended to every path in the reports |
 | `--report` | *(required in worker mode)* | Report file path written by the command (repeatable) |
 | `--status` | `false` | Print verdict and write `report-0.json` when build finished with no unresolved tests or conflicts |
-| `--total` | *(required in worker mode)* | Number of parallel machines (`1` to `256`) |
+| `--total` | `BUNPO_TOTAL` or CI env | Number of parallel machines in worker mode (`1` to `256`) |
 
 ### `bunpo version` and `bunpo help`
 
@@ -133,11 +133,58 @@ bunpo-server --addr 127.0.0.1:8080 --data /var/lib/bunpo
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
+| `BUNPO_INDEX` | `split`, `record`, `--queue` | Portable 0-based machine index (`0` to `255`). Overrides CI provider variables; overridden by `--index`. |
+| `BUNPO_TOTAL` | `split`, `plan`, `record` (cross-check), `--queue` | Portable machine count (`1` to `256`). Overrides CI provider variables; overridden by `--total`. |
 | `BUNPO_QUEUE_TOKEN` | `bunpo --queue`, `bunpo-server` | Write bearer token (`>= 16` bytes, distinct from read token). Fallback for `--status`. Stripped from child test command environments. |
 | `BUNPO_QUEUE_READ_TOKEN` | `bunpo --queue --status`, `bunpo-server` | Read-only bearer token (`>= 16` bytes, distinct from write token). Preferred by `--status` and used in the browser dashboard. Stripped from child test command environments. |
 | `BUNPO_TESTS_FILE` | Child command of `bunpo --queue` | Absolute path to the newline-delimited list of test files in the current lease (e.g. `.bunpo/queue-<runner-id>.txt`). |
-| `GITHUB_ACTIONS` | `bunpo` | When `true`, formats warnings, errors, and notices as GitHub Actions workflow commands (`::warning::`, `::error::`, `::notice::`). |
+| `GITHUB_ACTIONS` | `bunpo` | When `true`, formats warnings, errors, and notices as GitHub Actions workflow commands (`::warning::`, `::error::`, `::notice::`) and tailors missing-flag hints. |
 | `NO_COLOR`, `COLORTERM`, `TERM`, `WT_SESSION` | `bunpo` | Control ANSI label colors on terminal stderr (`NO_COLOR` non-empty or `TERM=dumb` disables color; `COLORTERM=truecolor` or `24bit` enables truecolor). |
+
+### Machine index and total detection
+
+For each value, precedence is: **explicit flag > `BUNPO_INDEX` / `BUNPO_TOTAL` > CI provider**. An empty string is treated as unset. Every environment value must be a plain decimal integer with no sign, leading zero, or whitespace; invalid values, half-set provider pairs, or two conflicting providers with no override exit `2` naming the variables involved. Whenever a value comes from the environment, Bunpō prints the source on standard error (never standard output).
+
+| CI provider | Marker | Index variable | Total variable | Notes |
+| --- | --- | --- | --- | --- |
+| GitLab CI | `GITLAB_CI=true` | `CI_NODE_INDEX` | `CI_NODE_TOTAL` | `CI_NODE_INDEX` is 1-based (`1..CI_NODE_TOTAL`) and converted to 0-based. Ignored when `CI_NODE_INDEX` is unset (non-parallel jobs always set `CI_NODE_TOTAL=1`). |
+| Buildkite | `BUILDKITE=true` | `BUILDKITE_PARALLEL_JOB` | `BUILDKITE_PARALLEL_JOB_COUNT` | 0-based; both must be set on parallel steps. |
+| CircleCI | `CIRCLECI=true` | `CIRCLE_NODE_INDEX` | `CIRCLE_NODE_TOTAL` | 0-based; both must be set. |
+
+Command rules:
+
+- `bunpo split`: resolves index and total from flags, `BUNPO_*`, or CI provider. Fails with exit `2` if index came from a CI provider whose total differs from an explicit `--total` or `BUNPO_TOTAL`. With `--plan`, total still resolves from env and is checked against `plan.json`.
+- `bunpo plan`: reads `--total` or `BUNPO_TOTAL` only and ignores CI provider totals (upfront plan jobs are not parallel).
+- `bunpo record`: resolves index only. Cross-checks the manifest's machine count against a detected total only when the index itself came from the environment.
+- `bunpo --queue`: in worker mode, an explicit `--total` or `BUNPO_TOTAL` wins over a differing CI provider total (allowing mixed fleets to share one build) and drops the provider index with an info line on stderr. `--status`, `verify`, and `merge` never read or validate these variables.
+
+On CI systems without built-in parallel index environment variables, set `BUNPO_INDEX` and `BUNPO_TOTAL` in the job environment (or set `BUNPO_TOTAL` at the workflow's top-level `env:` so an upfront `bunpo plan` job and the matrix jobs share it):
+
+- **GitHub Actions:**
+  ```yaml
+  env:
+    BUNPO_INDEX: ${{ strategy.job-index }}
+    BUNPO_TOTAL: ${{ strategy.job-total }}
+  ```
+- **Forgejo Actions:**
+  ```yaml
+  env:
+    BUNPO_INDEX: ${{ matrix.shard }}
+    BUNPO_TOTAL: "4"
+  ```
+- **Woodpecker CI** (with a `matrix.SHARD` list):
+  ```yaml
+  environment:
+    BUNPO_INDEX: ${SHARD}
+    BUNPO_TOTAL: "4"
+  ```
+- **Jenkins** (inside a declarative `matrix` with an `axis { name 'SHARD' ... }`, whose values are exposed as environment variables):
+  ```groovy
+  environment {
+    BUNPO_INDEX = "${env.SHARD}"
+    BUNPO_TOTAL = "4"
+  }
+  ```
 
 ## Files in `.bunpo/`
 

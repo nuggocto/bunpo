@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/nuggocto/bunpo/internal/ci"
 	"github.com/nuggocto/bunpo/internal/junit"
 	"github.com/nuggocto/bunpo/internal/manifest"
 	"github.com/nuggocto/bunpo/internal/split"
@@ -33,10 +34,10 @@ type reportOptions struct {
 	prefix string
 }
 
-func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console) error {
-	fs := newFlags("record", "record --index N [--dir DIR] [--format junit|lines] [--file-from file|classname|suite] [--path-prefix DIR] [REPORT...]", con)
+func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv func(string) string) error {
+	fs := newFlags("record", "record [--index N] [--dir DIR] [--format junit|lines] [--file-from file|classname|suite] [--path-prefix DIR] [REPORT...]", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
-	index := fs.Int("index", -1, "this machine's index, as given to split (required)")
+	indexFlag := fs.Int("index", 0, "this machine's index, as given to split (from BUNPO_INDEX or CI env if unset)")
 	format := fs.String("format", "junit", `"junit" for JUnit XML, or "lines" for a path and milliseconds per line`)
 	fileFrom := fs.String("file-from", "file", `where JUnit reports keep each test's file: "file", "classname" or "suite"`)
 	prefix := fs.String("path-prefix", "", "directory to put before every path in the reports")
@@ -45,11 +46,19 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console) error {
 		return err
 	}
 
+	visited := visitedFlags(fs.FlagSet)
+	env := ci.Detect(getenv, split.MaxMachines)
+
+	idx, err := resolveIndex(visited["index"], *indexFlag, env, true, split.MaxMachines)
+	if err != nil {
+		return fs.fail("%v", err)
+	}
+
 	src, ok := fileSources[*fileFrom]
 
 	switch {
-	case *index < 0:
-		return fs.fail("--index is required")
+	case !idx.set:
+		return fs.fail("--index is required; %s", missingFlagHint("record", env.Recognized))
 
 	case *format != "junit" && *format != "lines":
 		return fs.fail(`--format must be "junit" or "lines"`)
@@ -72,17 +81,35 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console) error {
 
 	// Remove any report left by an earlier record attempt on this machine, so
 	// a failure below never leaves a stale report behind for merge.
-	if err := removeFile(root, reportName(*index)); err != nil {
+	if err := removeFile(root, reportName(idx.value)); err != nil {
 		return err
 	}
 
-	m, err := readManifest(root, *dir, *index)
+	m, err := readManifest(root, *dir, idx.value)
 	if err != nil {
 		return err
 	}
 
+	if idx.fromEnv() {
+		// Cross-check the manifest's machine count against the env/provider
+		// total only when the index itself came from the environment, because
+		// record has no --total flag to override an explicit split --total.
+		detTot, err := resolveTotal(false, 0, env, idx.source == sourceProvider, split.MaxMachines)
+		if err != nil {
+			return err
+		}
+
+		if err := checkProviderTotalMismatch(idx, detTot, env); err != nil {
+			return err
+		}
+
+		if detTot.set && detTot.value != m.Machines {
+			return fmt.Errorf("%s, but %s was split for %d machines", detTot.label(), manifestName(idx.value), m.Machines)
+		}
+	}
+
 	if fs.NArg() == 0 && len(m.Tests) > 0 {
-		return fmt.Errorf("no reports given, but machine %d was assigned %d tests", *index, len(m.Tests))
+		return fmt.Errorf("no reports given, but machine %d was assigned %d tests", idx.value, len(m.Tests))
 	}
 
 	files, err := readReports(fs.Args(), reportOptions{*format, src, *prefix})
@@ -100,11 +127,11 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console) error {
 		return err
 	}
 
-	if err := writeFile(root, reportName(*index), data); err != nil {
+	if err := writeFile(root, reportName(idx.value), data); err != nil {
 		return err
 	}
 
-	summary := fmt.Sprintf("recorded %d %s for machine %d", len(files), plural(len(files), "file", "files"), *index)
+	summary := fmt.Sprintf("recorded %d %s for machine %d%s", len(files), plural(len(files), "file", "files"), idx.value, sourceNote(idx, resolvedInt{}))
 	if failed > 0 {
 		summary += fmt.Sprintf("; %d had failures and %s %s earlier times",
 			failed, plural(failed, "keeps", "keep"), plural(failed, "its", "their"))

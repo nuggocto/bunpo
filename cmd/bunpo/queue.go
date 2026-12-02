@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nuggocto/bunpo/internal/ci"
 	"github.com/nuggocto/bunpo/internal/junit"
 	"github.com/nuggocto/bunpo/internal/manifest"
 	"github.com/nuggocto/bunpo/internal/queue"
@@ -61,12 +63,12 @@ func isQueueInvocation(args []string) (queueURL string, rest []string, ok bool) 
 }
 
 func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("queue", "--queue URL --build ID [--index N] --total M [--dir DIR] --report PATH... [flags] < tests.txt -- command args...\n       bunpo --queue URL --build ID --status [--dir DIR]", con)
+	fs := newFlags("queue", "--queue URL --build ID [--index N] [--total M] [--dir DIR] --report PATH... [flags] < tests.txt -- command args...\n       bunpo --queue URL --build ID --status [--dir DIR]", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	buildID := fs.String("build", "", "build identifier (required)")
 	statusMode := fs.Bool("status", false, "print build verdict and write report-0.json when resolved")
-	index := fs.Int("index", -1, "optional machine index metadata (0 to 255)")
-	total := fs.Int("total", 0, "number of parallel machines (required in worker mode)")
+	indexFlag := fs.Int("index", 0, "optional machine index metadata, 0 to 255 (from BUNPO_INDEX or CI env if unset)")
+	totalFlag := fs.Int("total", 0, "number of parallel machines in worker mode (from BUNPO_TOTAL or CI env if unset)")
 	var reportPaths stringList
 	fs.Var(&reportPaths, "report", "test report path written by the command (repeatable, required in worker mode)")
 	format := fs.String("format", "junit", `"junit" for JUnit XML, or "lines" for two-column timings`)
@@ -129,12 +131,55 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		return runQueueStatus(ctx, client, *buildID, *dir, con)
 	}
 
+	visited := visitedFlags(fs.FlagSet)
+	env := ci.Detect(getenv, queue.MaxMachines)
+
+	tot, err := resolveTotal(visited["total"], *totalFlag, env, true, queue.MaxMachines)
+	if err != nil {
+		return fs.fail("%v", err)
+	}
+
+	if !tot.set {
+		return fs.fail("--total is required; %s", missingFlagHint("queue", env.Recognized))
+	}
+
+	var idx resolvedInt
+	var droppedProviderIndexMsg string
+	if visited["index"] || env.BunpoIndex.Set {
+		idx, err = resolveIndex(visited["index"], *indexFlag, env, false, queue.MaxMachines)
+		if err != nil {
+			return fs.fail("%v", err)
+		}
+	} else {
+		shard, ok, err := env.ProviderShard()
+		if err != nil {
+			return fs.fail("%v", err)
+		}
+
+		if ok {
+			// An explicit --total / BUNPO_TOTAL wins in worker mode so mixed
+			// fleets (e.g. separate x64 and ARM64 parallel jobs) can share one
+			// build; drop the provider's local index because it collides across
+			// sub-fleets.
+			if tot.source != sourceProvider && tot.value != shard.Total.Value {
+				droppedProviderIndexMsg = fmt.Sprintf(
+					"ignoring %s machine index (%s=%s differs from %s)",
+					shard.Provider, shard.Total.Name, shard.Total.Raw, tot.label(),
+				)
+			} else {
+				idx = resolvedInt{
+					value:    shard.Index.Value,
+					set:      true,
+					source:   sourceProvider,
+					envVar:   shard.Index,
+					provider: shard.Provider,
+				}
+			}
+		}
+	}
+
 	src, ok := fileSources[*fileFrom]
 	switch {
-	case *total < 1 || *total > queue.MaxMachines:
-		return fs.fail("--total is required, from 1 to %d", queue.MaxMachines)
-	case *index < -1 || *index >= queue.MaxMachines:
-		return fs.fail("--index must be from 0 to %d", queue.MaxMachines-1)
 	case len(reportPaths) == 0:
 		return fs.fail("at least one --report path is required")
 	case *format != "junit" && *format != "lines":
@@ -200,9 +245,21 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		}
 	}
 
+	if droppedProviderIndexMsg != "" {
+		con.info("%s", droppedProviderIndexMsg)
+	}
+
+	if idx.fromEnv() || tot.fromEnv() {
+		if idx.set {
+			con.info("using machine %d of %d%s", idx.value, tot.value, sourceNote(idx, tot))
+		} else {
+			con.info("using %d %s%s", tot.value, plural(tot.value, "machine", "machines"), sourceNote(resolvedInt{}, tot))
+		}
+	}
+
 	var machineIdx *int
-	if *index >= 0 {
-		v := *index
+	if idx.set {
+		v := idx.value
 		machineIdx = &v
 	}
 
@@ -212,7 +269,7 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		BuildID:      *buildID,
 		MachineIndex: machineIdx,
 		Config: queue.Config{
-			Machines:       *total,
+			Machines:       tot.value,
 			LeaseTTLMS:     leaseTTL.Milliseconds(),
 			BuildTimeoutMS: buildTimeout.Milliseconds(),
 			MaxAttempts:    *maxAttempts,
