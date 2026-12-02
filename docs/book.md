@@ -439,32 +439,43 @@ per machine. Use static splitting for identical machines starting together (or
 fork pull requests without secrets) and the live queue for unequal, delayed, or
 preemptible runners.
 
-### Detecting machine index and total
+### Detecting CI environment variables and run IDs
 
-`internal/ci` reads `BUNPO_INDEX`, `BUNPO_TOTAL`, and CI provider variables
-through an injected `getenv` function with no dependency on `internal/split` or
-`internal/queue` (callers pass `MaxMachines`). It recognizes GitLab CI
-(`GITLAB_CI=true`), Buildkite (`BUILDKITE=true`), and CircleCI
-(`CIRCLECI=true`) as value-providing providers, plus GitHub Actions, Forgejo
-Actions, Woodpecker CI, and Jenkins for tailored missing-flag hints.
+`internal/ci` reads `BUNPO_INDEX`, `BUNPO_TOTAL`, `BUNPO_RUN_ID`, and CI
+provider variables through an injected `getenv` function with no dependency on
+`internal/split` or `internal/queue` (callers pass `MaxMachines`). It recognizes
+GitLab CI (`GITLAB_CI=true`), Buildkite (`BUILDKITE=true`), and CircleCI
+(`CIRCLECI=true`) for shard indexes and totals, plus Forgejo Actions
+(`FORGEJO_ACTIONS=true`), GitHub Actions (`GITHUB_ACTIONS=true` when
+`FORGEJO_ACTIONS != true`), Woodpecker CI (`CI=woodpecker`), and Jenkins
+(`JENKINS_URL` non-empty). All seven providers supply a run ID automatically;
+Forgejo excludes GitHub and falls back from `FORGEJO_RUN_ID` to `GITHUB_RUN_ID`
+because Forgejo runners export `GITHUB_*` compatibility variables alongside
+`FORGEJO_ACTIONS=true`.
 
-Each command resolves `--index` and `--total` using `flag.FlagSet.Visit` so an
-explicit flag (even an invalid one like `--total 0` or `--index -1`) never
-falls back to an environment variable. Precedence per value is explicit flag >
-`BUNPO_*` > CI provider. Every value from the environment is validated as a
-strict plain decimal (empty string counts as unset; signs, leading zeros, and
-whitespace fail with exit 2 naming the variable and raw value) and folded into
-the existing stderr info line so stdout stays a clean file list.
+Each command resolves flags using `flag.FlagSet.Visit` so an explicit flag
+(including invalid values such as `--total 0`, `--index -1`, or `--run-id ""`)
+never falls back to an environment variable. Precedence per value is explicit
+flag > `BUNPO_*` > CI provider. Numeric values are validated as strict plain
+decimals; run IDs must be 1 to 256 bytes of valid UTF-8 with no Unicode control
+characters and not only whitespace (internal spaces are allowed for Jenkins
+`BUILD_TAG`). Empty environment variables count as unset, and when no run ID is
+found (typical local use) the run ID stays `""` without deduplication. Any
+value from the environment is folded into stderr info lines so stdout stays a
+clean file list; long run IDs past 48 runes are middle-elided (`head…tail`) in
+info and success lines so trailing build numbers remain visible, while mismatch
+errors always print full quoted run IDs (and `(no run ID)` for `""`).
 
-Four command-specific tradeoffs keep auto-detection predictable:
+Command-specific tradeoffs keep detection predictable:
 
-- **`plan` ignores CI provider totals.** Upfront `bunpo plan` runs once,
-  outside the parallel jobs, so any provider total it sees describes the wrong
-  job. `plan` takes `--total` or `BUNPO_TOTAL` only (for example, `BUNPO_TOTAL`
-  set once at the workflow's top-level `env:` so the plan and matrix jobs share
-  it).
-- **GitLab CI without `parallel:` is treated as not detected.** GitLab always
-  sets `CI_NODE_TOTAL=1` even on non-parallel jobs and only sets
+- **`plan` ignores CI provider totals, but resolves run IDs.** Upfront
+  `bunpo plan` runs once outside the parallel jobs, so any provider total
+  describes the wrong job; `plan` takes `--total` or `BUNPO_TOTAL` only. By
+  contrast, every provider's run ID is workflow- or pipeline-scoped, so `plan`
+  stamps `run_id` into `plan.json` and `split --plan` rejects a stale plan from
+  another run with exit 1.
+- **GitLab CI without `parallel:` is treated as not detected for shards.**
+  GitLab always sets `CI_NODE_TOTAL=1` even on non-parallel jobs and only sets
   `CI_NODE_INDEX` (1-based) when `parallel:` is configured. Requiring
   `CI_NODE_INDEX` avoids turning a forgotten `parallel:` into a silent
   single-machine run and lets Bunpō print a GitLab-specific hint; raw
@@ -474,13 +485,40 @@ Four command-specific tradeoffs keep auto-detection predictable:
   pass a combined `--total` larger than either job's local parallelism. Rather
   than failing like `split` does, worker mode accepts the combined total and
   drops the provider's local machine index (printing one info line on stderr)
-  so two sub-fleets do not collide on display indices.
-- **`record` cross-checks a detected total only when the index came from the
-  environment.** Because `record` has no `--total` flag, an explicit
-  `bunpo record --index N` must still work after an explicit
-  `bunpo split --index N --total M` even if CI or `BUNPO_TOTAL` holds a
-  different count. `--status`, `verify`, and `merge` never read or validate
-  these variables at all.
+  so two sub-fleets do not collide on display indices. `--run-id` is valid only
+  with `--status`, which stamps the resolved run ID into `report-0.json` and
+  never falls back to `--build` (so re-running a workflow with
+  `--build "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"` still deduplicates by
+  `GITHUB_RUN_ID`, and local dev loops reusing `--build dev` against an
+  in-memory server are not silently skipped).
+- **`record` reads `run_id` from the manifest, not the environment.** `record`
+  copies `manifest-<index>.json`'s `run_id` straight into `report-<index>.json`
+  so an explicit `--run-id` on `split` never has to be repeated. It still
+  cross-checks a detected total only when the index itself came from the
+  environment.
+- **Why provider run IDs exclude attempt numbers.** On GitHub Actions,
+  `GITHUB_RUN_ID` stays the same across "Re-run failed jobs" while
+  `GITHUB_RUN_ATTEMPT` increments. Excluding the attempt lets re-run shards
+  verify and merge alongside passing shards from attempt 1, and lets "Re-run
+  all jobs" or a re-run final job deduplicate against the already-merged run.
+- **Why `verify` and `merge` do not read CI environment variables.** Both
+  commands legitimately run outside the originating workflow—for example in a
+  GitHub `workflow_run` job downloading artifacts, a downstream pipeline, or a
+  local developer inspecting CI files. Comparing files against each other
+  handles those workflows without extra flags, leaving two narrow reused-directory
+  windows: a complete stale set from an earlier unmerged run when *every* shard
+  failed before `split`, and single-machine runs where `split`/`--status` did
+  not run. If a single CI workflow runs two sequential `merge` steps into the
+  *same* `timings.json`, pass distinct `--run-id` values (such as
+  `"$GITHUB_RUN_ID-e2e"`) so the second merge is not skipped as already merged.
+- **Why already-merged runs exit 0 and recover mid-cleanup crashes.** `merge`
+  decodes all present `report-*.json` files, checks that they share one run ID,
+  and checks `timings.json`'s `merged_runs` *before* checking for missing
+  machines. If an earlier merge crashed after atomically writing `timings.json`
+  and deleting `report-0.json`, retrying sees the remaining reports all belong
+  to the already-merged run, deletes them by their actual file indexes, leaves
+  `timings.json` untouched, and exits 0. Re-running a final CI job behaves the
+  same way—staying green without double-counting timings.
 
 ## Reading test reports
 
@@ -657,24 +695,35 @@ instead of silently.
 
 ## The timing file
 
-`timing.Encode` writes versioned JSON and `timing.Decode` reads it:
+`timing.Encode` writes version 2 JSON and `timing.Decode` reads version 1 or
+version 2:
 
 ```json
-{"version":1,"run":2,"tests":{"a.py":{"samples":[5,7],"last_seen":2},"b.py":{"samples":[],"last_seen":1}}}
+{"version":2,"run":2,"merged_runs":["101","102"],"tests":{"a.py":{"samples":[5,7],"last_seen":2},"b.py":{"samples":[],"last_seen":1}}}
 ```
 
 - `run` counts merges.
+- `merged_runs` holds up to 30 recent non-empty run IDs, oldest first, written
+  in the same atomic rename as the timings so an interrupted merge is safe to
+  retry. Version 1 caches (which forbid `merged_runs`) decode cleanly as having
+  no merged runs and upgrade to version 2 on the next `merge`. Because `v0.1.x`
+  binaries read only version 1, any branch still pinned to `v0.1.x` that
+  restores a cache written by `v0.2.0` fails with `timing file version 2`;
+  upgrade every branch sharing the cache or bump the cache key prefix.
 - `samples` holds up to five recent durations in milliseconds, oldest first.
   It stays empty for a test that has been seen but has never fully passed.
 - `last_seen` is the `run` of the last merge that saw the test.
 
 `Encode` writes map keys in sorted order, so one file always gives the same
 bytes. `Decode` parses valid files in one pass and checks the version first on
-error, so a file from a newer release fails with its version number. It then
-rejects:
+error, so a file from a newer release fails with its version number
+(`this build reads version 1 or 2`). It then rejects:
 
-- unknown members, missing members, null values (including `null` entries in
-  `samples`), duplicate keys and invalid UTF-8
+- unknown members, missing members (`merged_runs` is forbidden in v1 and
+  required in v2), null values (including `null` entries in `samples` or
+  `merged_runs`), duplicate keys and invalid UTF-8
+- invalid, duplicate, or more than 30 `merged_runs` entries, or more
+  `merged_runs` than `run`
 - non-canonical test identifiers
 - more than five samples, or a sample outside 0 to 30 days
 - a negative `run`, or a `last_seen` outside 0 to `run`
@@ -694,8 +743,8 @@ hand.
 
 ### Merging
 
-`timing.Merge(base, reports)` folds one CI run into the timing file. Each
-`Report` holds one machine's observations, keyed by identifier. An
+`timing.Merge(base, runID, reports)` folds one CI run into the timing file.
+Each `Report` holds one machine's observations, keyed by identifier. An
 `Observation` says whether every case in the file passed (`Timed`) and how
 long it took (`MS`).
 
@@ -720,6 +769,9 @@ from 0 to the machine count must have a run report.
 `Merge` refuses to run when:
 
 - the base file is invalid
+- `runID` is non-empty and invalid (`ErrInvalidReport`) or already present in
+  `base.MergedRuns` (`ErrAlreadyMerged`, which the `merge` command turns into
+  an idempotent exit-0 skip after removing the remaining reports)
 - there are no reports, because merging nothing would age every test without
   seeing any
 - a test identifier is not canonical
@@ -728,7 +780,8 @@ from 0 to the machine count must have a run report.
   order.
 - a timed duration falls outside 0 to 30 days
 
-Otherwise it adds one to `run`, marks every reported test as seen, appends
+Otherwise it adds one to `run`, appends a non-empty `runID` to `merged_runs`
+(dropping the oldest entry past 30), marks every reported test as seen, appends
 the timed samples and drops tests left behind. It never modifies `base`, and
 the order of the reports does not change the result.
 
@@ -737,16 +790,19 @@ the order of the reports does not change the result.
 `manifest.Verify` takes every manifest and the canonical input list and
 returns every problem it finds, in a fixed order:
 
-1. A machine index is out of range.
-2. Machines disagree on the machine count.
-3. A machine has no manifest or more than one.
-4. Digests differ. When one digest is shared by more machines than any other,
+1. Run IDs differ across machines (grouped by full quoted run ID, naming the
+   machines outside the majority group when one exists, and `(no run ID)` for
+   `""`).
+2. A machine index is out of range.
+3. Machines disagree on the machine count.
+4. A machine has no manifest or more than one.
+5. Digests differ. When one digest is shared by more machines than any other,
    the message names the machines outside that group: "machine 5 split a
    different input or used different timings than the other machines". That
    is the stale-cache case.
-5. A test is assigned to more than one machine.
-6. A test in the input is assigned to no machine.
-7. A test is assigned but not in the input.
+6. A test is assigned to more than one machine.
+7. A test in the input is assigned to no machine.
+8. A test is assigned but not in the input.
 
 Each list names at most ten tests and counts the rest. No problems means the
 assignment is verified.

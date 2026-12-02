@@ -23,6 +23,12 @@ type Versioned interface {
 // checked first so a newer file fails with its version rather than an unknown
 // member.
 func Decode(kind string, data []byte, maxBytes int, version int64, v Versioned) error {
+	return DecodeRange(kind, data, maxBytes, version, version, v)
+}
+
+// DecodeRange behaves like Decode but accepts any schema version in the closed
+// interval [minVersion, maxVersion].
+func DecodeRange(kind string, data []byte, maxBytes int, minVersion, maxVersion int64, v Versioned) error {
 	if len(data) > maxBytes {
 		return fmt.Errorf("%w: %s is %d bytes, over the %d byte limit", ErrInvalid, kind, len(data), maxBytes)
 	}
@@ -31,18 +37,29 @@ func Decode(kind string, data []byte, maxBytes int, version int64, v Versioned) 
 		var header struct {
 			Version int64 `json:"version"`
 		}
-		if hdrErr := json.Unmarshal(data, &header); hdrErr == nil && header.Version != version {
-			return fmt.Errorf("%w: %s version %d; this build reads version %d", ErrUnsupportedVersion, kind, header.Version, version)
+		if hdrErr := json.Unmarshal(data, &header); hdrErr == nil && (header.Version < minVersion || header.Version > maxVersion) {
+			return unsupportedVersionError(kind, header.Version, minVersion, maxVersion)
 		}
 
 		return fmt.Errorf("%w: %s: %v", ErrInvalid, kind, err)
 	}
 
-	if got := v.FileVersion(); got != version {
-		return fmt.Errorf("%w: %s version %d; this build reads version %d", ErrUnsupportedVersion, kind, got, version)
+	if got := v.FileVersion(); got < minVersion || got > maxVersion {
+		return unsupportedVersionError(kind, got, minVersion, maxVersion)
 	}
 
 	return nil
+}
+
+func unsupportedVersionError(kind string, got, minVersion, maxVersion int64) error {
+	switch {
+	case minVersion == maxVersion:
+		return fmt.Errorf("%w: %s version %d; this build reads version %d", ErrUnsupportedVersion, kind, got, minVersion)
+	case maxVersion == minVersion+1:
+		return fmt.Errorf("%w: %s version %d; this build reads version %d or %d", ErrUnsupportedVersion, kind, got, minVersion, maxVersion)
+	default:
+		return fmt.Errorf("%w: %s version %d; this build reads versions %d to %d", ErrUnsupportedVersion, kind, got, minVersion, maxVersion)
+	}
 }
 
 // Member names a required JSON member and whether the file had it.

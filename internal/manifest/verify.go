@@ -13,15 +13,26 @@ import (
 const maxListed = 10
 
 // Verify compares every manifest with the canonical input and returns each
-// problem, in a fixed order. None means the assignment is verified: every
-// machine present once, one digest, no test twice, the input covered. It says
-// nothing about what actually ran.
+// problem, in a fixed order. None means the assignment is verified: one run
+// ID, every machine present once, one digest, no test twice, the input
+// covered. It says nothing about what actually ran.
 func Verify(manifests []Manifest, input []string) []string {
 	if len(manifests) == 0 {
 		return []string{"no manifests found"}
 	}
 
-	problems := machineProblems(manifests)
+	var problems []string
+
+	byRun := make(map[string][]int)
+	for _, m := range manifests {
+		byRun[m.RunID] = append(byRun[m.RunID], m.Index)
+	}
+
+	if len(byRun) > 1 {
+		problems = append(problems, RunIDProblem(byRun))
+	}
+
+	problems = append(problems, machineProblems(manifests)...)
 
 	byDigest := make(map[string][]int)
 	for _, m := range manifests {
@@ -33,6 +44,42 @@ func Verify(manifests []Manifest, input []string) []string {
 	}
 
 	return append(problems, coverageProblems(manifests, input)...)
+}
+
+// RunIDProblem describes a run-ID mismatch across machines grouped by run ID,
+// highlighting the machines outside the largest group when there is a strict
+// majority. Run IDs are quoted in full (never truncated); empty run IDs print
+// as "(no run ID)".
+func RunIDProblem(byRun map[string][]int) string {
+	ids := slices.SortedFunc(maps.Keys(byRun), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(byRun[b]), len(byRun[a])), cmp.Compare(a, b))
+	})
+
+	var parts []string
+	for _, id := range ids {
+		parts = append(parts, fmt.Sprintf("%s on %s", formatRunID(id), machineList(byRun[id])))
+	}
+
+	detail := strings.Join(parts, "; ")
+	if len(ids) > 1 && len(byRun[ids[0]]) > len(byRun[ids[1]]) {
+		var odd []int
+		for _, id := range ids[1:] {
+			odd = append(odd, byRun[id]...)
+		}
+
+		return fmt.Sprintf("%s came from a different run than the other machines: %s",
+			machineList(odd), detail)
+	}
+
+	return "machines came from different runs: " + detail
+}
+
+func formatRunID(id string) string {
+	if id == "" {
+		return "(no run ID)"
+	}
+
+	return strconv.Quote(id)
 }
 
 // machineProblems checks that every manifest agrees on the machine count and

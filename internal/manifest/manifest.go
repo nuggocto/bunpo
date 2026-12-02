@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	FormatVersion = 1
+	FormatVersion = 2
 	MaxFileBytes  = 64 << 20
 )
 
@@ -24,6 +24,7 @@ var ErrInvalidFile = jsonfile.ErrInvalid
 type Manifest struct {
 	Index    int
 	Machines int
+	RunID    string
 	Digest   string   // lowercase hex
 	Tests    []string // byte order
 }
@@ -31,6 +32,7 @@ type Manifest struct {
 // Plan is a split for every machine, made once and shared.
 type Plan struct {
 	Machines int
+	RunID    string
 	Digest   string
 	Shards   [][]string
 }
@@ -39,6 +41,7 @@ type Plan struct {
 type RunReport struct {
 	Index    int
 	Machines int
+	RunID    string
 	Tests    timing.Report
 }
 
@@ -51,6 +54,7 @@ type manifestJSON struct {
 	Version  int64    `json:"version"`
 	Index    *int     `json:"index"`
 	Machines *int     `json:"machines"`
+	RunID    *string  `json:"run_id"`
 	Digest   *string  `json:"digest"`
 	Tests    []string `json:"tests"`
 }
@@ -58,6 +62,7 @@ type manifestJSON struct {
 type planJSON struct {
 	Version  int64      `json:"version"`
 	Machines *int       `json:"machines"`
+	RunID    *string    `json:"run_id"`
 	Digest   *string    `json:"digest"`
 	Shards   [][]string `json:"shards"`
 }
@@ -71,6 +76,7 @@ type reportJSON struct {
 	Version  int64                      `json:"version"`
 	Index    *int                       `json:"index"`
 	Machines *int                       `json:"machines"`
+	RunID    *string                    `json:"run_id"`
 	Tests    map[string]observationJSON `json:"tests"`
 }
 
@@ -83,7 +89,7 @@ func EncodeManifest(m Manifest) ([]byte, error) {
 		return nil, err
 	}
 
-	return jsonfile.Encode("manifest", manifestJSON{FormatVersion, &m.Index, &m.Machines, &m.Digest, nonNil(m.Tests)}, MaxFileBytes)
+	return jsonfile.Encode("manifest", manifestJSON{FormatVersion, &m.Index, &m.Machines, &m.RunID, &m.Digest, nonNil(m.Tests)}, MaxFileBytes)
 }
 
 func DecodeManifest(data []byte) (Manifest, error) {
@@ -95,13 +101,14 @@ func DecodeManifest(data []byte) (Manifest, error) {
 	err := jsonfile.Require("manifest",
 		jsonfile.Member{Name: "index", Present: raw.Index != nil},
 		jsonfile.Member{Name: "machines", Present: raw.Machines != nil},
+		jsonfile.Member{Name: "run_id", Present: raw.RunID != nil},
 		jsonfile.Member{Name: "digest", Present: raw.Digest != nil},
 		jsonfile.Member{Name: "tests", Present: raw.Tests != nil})
 	if err != nil {
 		return Manifest{}, err
 	}
 
-	m := Manifest{*raw.Index, *raw.Machines, *raw.Digest, raw.Tests}
+	m := Manifest{Index: *raw.Index, Machines: *raw.Machines, RunID: *raw.RunID, Digest: *raw.Digest, Tests: raw.Tests}
 	if err := m.validate(); err != nil {
 		return Manifest{}, err
 	}
@@ -119,7 +126,7 @@ func EncodePlan(p Plan) ([]byte, error) {
 		shards[i] = nonNil(s)
 	}
 
-	return jsonfile.Encode("plan", planJSON{FormatVersion, &p.Machines, &p.Digest, shards}, MaxFileBytes)
+	return jsonfile.Encode("plan", planJSON{FormatVersion, &p.Machines, &p.RunID, &p.Digest, shards}, MaxFileBytes)
 }
 
 func DecodePlan(data []byte) (Plan, error) {
@@ -130,6 +137,7 @@ func DecodePlan(data []byte) (Plan, error) {
 
 	err := jsonfile.Require("plan",
 		jsonfile.Member{Name: "machines", Present: raw.Machines != nil},
+		jsonfile.Member{Name: "run_id", Present: raw.RunID != nil},
 		jsonfile.Member{Name: "digest", Present: raw.Digest != nil},
 		jsonfile.Member{Name: "shards", Present: raw.Shards != nil})
 	if err != nil {
@@ -142,7 +150,7 @@ func DecodePlan(data []byte) (Plan, error) {
 		}
 	}
 
-	p := Plan{*raw.Machines, *raw.Digest, raw.Shards}
+	p := Plan{Machines: *raw.Machines, RunID: *raw.RunID, Digest: *raw.Digest, Shards: raw.Shards}
 	if err := p.validate(); err != nil {
 		return Plan{}, err
 	}
@@ -160,7 +168,7 @@ func EncodeRunReport(r RunReport) ([]byte, error) {
 		tests[id] = observationJSON{Timed: &o.Timed, MS: &o.MS}
 	}
 
-	return jsonfile.Encode("run report", reportJSON{FormatVersion, &r.Index, &r.Machines, tests}, MaxFileBytes)
+	return jsonfile.Encode("run report", reportJSON{FormatVersion, &r.Index, &r.Machines, &r.RunID, tests}, MaxFileBytes)
 }
 
 func DecodeRunReport(data []byte) (RunReport, error) {
@@ -172,12 +180,13 @@ func DecodeRunReport(data []byte) (RunReport, error) {
 	err := jsonfile.Require("run report",
 		jsonfile.Member{Name: "index", Present: raw.Index != nil},
 		jsonfile.Member{Name: "machines", Present: raw.Machines != nil},
+		jsonfile.Member{Name: "run_id", Present: raw.RunID != nil},
 		jsonfile.Member{Name: "tests", Present: raw.Tests != nil})
 	if err != nil {
 		return RunReport{}, err
 	}
 
-	r := RunReport{*raw.Index, *raw.Machines, make(timing.Report, len(raw.Tests))}
+	r := RunReport{Index: *raw.Index, Machines: *raw.Machines, RunID: *raw.RunID, Tests: make(timing.Report, len(raw.Tests))}
 	for _, id := range slices.Sorted(maps.Keys(raw.Tests)) {
 		o := raw.Tests[id]
 		if err := jsonfile.Require(fmt.Sprintf("run report test %q", id),
@@ -201,6 +210,10 @@ func (m Manifest) validate() error {
 		return err
 	}
 
+	if err := checkRunID("manifest", m.RunID); err != nil {
+		return err
+	}
+
 	if err := checkDigest("manifest", m.Digest); err != nil {
 		return err
 	}
@@ -210,6 +223,10 @@ func (m Manifest) validate() error {
 
 func (p Plan) validate() error {
 	if err := checkMachine("plan", 0, p.Machines); err != nil {
+		return err
+	}
+
+	if err := checkRunID("plan", p.RunID); err != nil {
 		return err
 	}
 
@@ -248,6 +265,10 @@ func (r RunReport) validate() error {
 		return err
 	}
 
+	if err := checkRunID("run report", r.RunID); err != nil {
+		return err
+	}
+
 	if len(r.Tests) > split.MaxTests {
 		return fmt.Errorf("%w: run report has more than %d tests", ErrInvalidFile, split.MaxTests)
 	}
@@ -273,6 +294,18 @@ func checkMachine(kind string, index, machines int) error {
 
 	if index < 0 || index >= machines {
 		return fmt.Errorf("%w: %s has machine index %d, want 0 to %d", ErrInvalidFile, kind, index, machines-1)
+	}
+
+	return nil
+}
+
+func checkRunID(kind, id string) error {
+	if id == "" {
+		return nil
+	}
+
+	if err := timing.ValidateRunID(id); err != nil {
+		return fmt.Errorf("%w: %s has invalid run ID %q: %v", ErrInvalidFile, kind, id, err)
 	}
 
 	return nil

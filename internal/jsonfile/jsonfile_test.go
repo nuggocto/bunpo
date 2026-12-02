@@ -76,3 +76,21 @@ func TestEncode(t *testing.T) {
 		t.Fatalf("oversized Encode error = %v; want %v", err, jsonfile.ErrInvalid)
 	}
 }
+
+func TestDecodeRange(t *testing.T) {
+	for _, data := range []string{
+		`{"version":1,"values":{"a":"1"}}`,
+		`{"version":2,"values":{"a":"2"}}`,
+	} {
+		var got sample
+		if err := jsonfile.DecodeRange("sample", []byte(data), 1024, 1, 2, &got); err != nil {
+			t.Fatalf("DecodeRange(%s) = %v", data, err)
+		}
+	}
+
+	var got sample
+	err := jsonfile.DecodeRange("sample", []byte(`{"version":3,"added":true}`), 1024, 1, 2, &got)
+	if !errors.Is(err, jsonfile.ErrUnsupportedVersion) || !strings.Contains(err.Error(), "this build reads version 1 or 2") {
+		t.Fatalf("DecodeRange(v3) = %v; want ErrUnsupportedVersion mentioning version 1 or 2", err)
+	}
+}

@@ -11,8 +11,9 @@ import (
 // to the same bytes.
 func FuzzDecode(f *testing.F) {
 	f.Add([]byte(`{"version":1,"run":4,"tests":{"a.py":{"samples":[10,20],"last_seen":4}}}`))
+	f.Add([]byte(`{"version":2,"run":4,"merged_runs":["r1","r2"],"tests":{"a.py":{"samples":[10,20],"last_seen":4}}}`))
 	f.Add([]byte(`{"version":1,"run":0}`))
-	f.Add([]byte(`{"version":2}`))
+	f.Add([]byte(`{"version":3}`))
 	f.Add([]byte(`{"version":1,"run":1,"tests":{"a":{"samples":[1,2,3,4,5,6],"last_seen":1}}}`))
 	f.Add([]byte(`[]`))
 

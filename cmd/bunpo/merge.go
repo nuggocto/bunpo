@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,12 +37,39 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(stri
 		return err
 	}
 
-	reports, err := readRunReports(root, *dir)
+	decoded, err := decodeRunReports(root, *dir)
 	if err != nil {
 		return err
 	}
 
-	merged, err := timing.Merge(base, reports)
+	if err := checkRunReportRunIDs(decoded); err != nil {
+		return err
+	}
+
+	runID := decoded[0].RunID
+
+	// Check already-merged before verifying that every machine's report is
+	// present: if an earlier merge crashed after writing timings.json and
+	// deleting some reports, retrying must clean up the remaining reports and
+	// succeed rather than failing on the already-deleted machines.
+	if runID != "" && base.HasMergedRun(runID) {
+		return finishAlreadyMerged(root, runID, decoded, con)
+	}
+
+	if err := checkRunReportMachines(decoded); err != nil {
+		return err
+	}
+
+	reports := make([]timing.Report, len(decoded))
+	for i, r := range decoded {
+		reports[i] = r.Tests
+	}
+
+	merged, err := timing.Merge(base, runID, reports)
+	if errors.Is(err, timing.ErrAlreadyMerged) {
+		return finishAlreadyMerged(root, runID, decoded, con)
+	}
+
 	if errors.Is(err, timing.ErrInvalidReport) {
 		return checkFailed("%v", err)
 	}
@@ -60,20 +89,38 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(stri
 
 	// Merged reports are consumed, so merging again in a reused directory
 	// cannot count the same run twice.
-	for i := range reports {
-		if err := removeFile(root, reportName(i)); err != nil {
+	for _, r := range decoded {
+		if err := removeFile(root, reportName(r.Index)); err != nil {
+			if runID != "" {
+				return fmt.Errorf("%s is updated (run %s recorded), but removing %s failed; retrying merge is safe: %w",
+					timingsName, formatRunIDInfo(runID), reportName(r.Index), err)
+			}
+
 			return fmt.Errorf("%s is updated, but removing %s failed, and merging again would count it twice: %w",
-				timingsName, reportName(i), err)
+				timingsName, reportName(r.Index), err)
 		}
 	}
 
-	printMergeSummary(con, base, merged, reports)
+	printMergeSummary(con, base, merged, runID, reports)
 	return nil
 }
 
-// readRunReports returns one report per machine, in machine order. A missing
-// machine fails the check, because that run's timings are incomplete.
-func readRunReports(root *os.Root, dir string) ([]timing.Report, error) {
+func finishAlreadyMerged(root *os.Root, runID string, decoded []manifest.RunReport, con *console) error {
+	for _, r := range decoded {
+		if err := removeFile(root, reportName(r.Index)); err != nil {
+			return fmt.Errorf("run %s was already merged into %s, but removing %s failed: %w",
+				formatRunIDInfo(runID), timingsName, reportName(r.Index), err)
+		}
+	}
+
+	con.info("run %s was already merged into %s; skipped and removed %d %s",
+		formatRunIDInfo(runID), timingsName, len(decoded), plural(len(decoded), "report", "reports"))
+	return nil
+}
+
+// decodeRunReports strictly decodes every report-<index>.json present in root,
+// in index order.
+func decodeRunReports(root *os.Root, dir string) ([]manifest.RunReport, error) {
 	indexes, err := indexedFiles(root, "report-")
 	if err != nil {
 		return nil, err
@@ -83,10 +130,7 @@ func readRunReports(root *os.Root, dir string) ([]timing.Report, error) {
 		return nil, checkFailed("no run reports in %s; each machine must run bunpo record and upload its files", dir)
 	}
 
-	reports := make([]timing.Report, 0, len(indexes))
-	have := make(map[int]bool, len(indexes))
-	machines := 0
-
+	decoded := make([]manifest.RunReport, 0, len(indexes))
 	for _, i := range indexes {
 		data, _, err := readFile(root, reportName(i), manifest.MaxFileBytes)
 		if err != nil {
@@ -98,19 +142,50 @@ func readRunReports(root *os.Root, dir string) ([]timing.Report, error) {
 			return nil, fmt.Errorf("%s: %w", reportName(i), err)
 		}
 
-		switch {
-		case r.Index != i:
+		if r.Index != i {
 			return nil, fmt.Errorf("%s is for machine %d", reportName(i), r.Index)
-
-		case machines != 0 && r.Machines != machines:
-			return nil, checkFailed("run reports disagree on the machine count: %d and %d", machines, r.Machines)
 		}
 
-		machines = r.Machines
-		have[i] = true
-		reports = append(reports, r.Tests)
+		decoded = append(decoded, r)
 	}
 
+	return decoded, nil
+}
+
+func checkRunReportRunIDs(decoded []manifest.RunReport) error {
+	byRun := make(map[string][]int)
+	for _, r := range decoded {
+		byRun[r.RunID] = append(byRun[r.RunID], r.Index)
+	}
+
+	if len(byRun) > 1 {
+		return checkFailed("%s; %s left unchanged", manifest.RunIDProblem(byRun), timingsName)
+	}
+
+	return nil
+}
+
+// checkRunReportMachines verifies that all reports agree on the machine count
+// and every machine from 0 to count-1 is present.
+func checkRunReportMachines(decoded []manifest.RunReport) error {
+	byCount := make(map[int][]int)
+	have := make(map[int]bool, len(decoded))
+	for _, r := range decoded {
+		byCount[r.Machines] = append(byCount[r.Machines], r.Index)
+		have[r.Index] = true
+	}
+
+	if len(byCount) > 1 {
+		var parts []string
+		for _, n := range slices.Sorted(maps.Keys(byCount)) {
+			parts = append(parts, fmt.Sprintf("%d on %s", n, mergeMachineList(byCount[n])))
+		}
+
+		return checkFailed("run reports disagree on the machine count: %s; %s left unchanged",
+			strings.Join(parts, "; "), timingsName)
+	}
+
+	machines := decoded[0].Machines
 	var missing []string
 	for i := range machines {
 		if !have[i] {
@@ -119,14 +194,24 @@ func readRunReports(root *os.Root, dir string) ([]timing.Report, error) {
 	}
 
 	if len(missing) > 0 {
-		return nil, checkFailed("no run report from %s %s of %d; %s left unchanged",
+		return checkFailed("no run report from %s %s of %d; %s left unchanged",
 			plural(len(missing), "machine", "machines"), strings.Join(missing, ", "), machines, timingsName)
 	}
 
-	return reports, nil
+	return nil
 }
 
-func printMergeSummary(con *console, base, merged timing.File, reports []timing.Report) {
+func mergeMachineList(indexes []int) string {
+	sorted := slices.Sorted(slices.Values(indexes))
+	names := make([]string, len(sorted))
+	for i, n := range sorted {
+		names[i] = strconv.Itoa(n)
+	}
+
+	return plural(len(sorted), "machine ", "machines ") + strings.Join(names, ", ")
+}
+
+func printMergeSummary(con *console, base, merged timing.File, runID string, reports []timing.Report) {
 	seen, timed, dropped := 0, 0, 0
 
 	for _, r := range reports {
@@ -145,8 +230,13 @@ func printMergeSummary(con *console, base, merged timing.File, reports []timing.
 		}
 	}
 
-	summary := fmt.Sprintf("merged %d run %s into %s (run %d): %d files seen, %d timed",
-		len(reports), plural(len(reports), "report", "reports"), timingsName, merged.Run, seen, timed)
+	runDesc := fmt.Sprintf("run %d", merged.Run)
+	if runID != "" {
+		runDesc += fmt.Sprintf(", run ID %s", formatRunIDInfo(runID))
+	}
+
+	summary := fmt.Sprintf("merged %d run %s into %s (%s): %d files seen, %d timed",
+		len(reports), plural(len(reports), "report", "reports"), timingsName, runDesc, seen, timed)
 	if dropped > 0 {
 		summary += fmt.Sprintf(", %d dropped after %d unseen runs", dropped, timing.PruneAfterRuns)
 	}

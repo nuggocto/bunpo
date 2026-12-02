@@ -8,7 +8,10 @@ import (
 	"slices"
 )
 
-var ErrInvalidReport = errors.New("invalid run report")
+var (
+	ErrInvalidReport = errors.New("invalid run report")
+	ErrAlreadyMerged = errors.New("run already merged")
+)
 
 // Observation is what one run says about one test file. MS counts only when
 // Timed, which means every case in the file passed.
@@ -20,12 +23,23 @@ type Observation struct {
 // Report holds one machine's observations for one run.
 type Report map[string]Observation
 
-// Merge folds one run's reports into base: it adds one to Run, marks
-// reported tests as seen, appends timed samples and drops tests unseen for
-// more than PruneAfterRuns merges. base is not modified.
-func Merge(base File, reports []Report) (File, error) {
+// Merge folds one run's reports into base: it adds one to Run, records a
+// non-empty runID (keeping the last MaxMergedRuns), marks reported tests as
+// seen, appends timed samples and drops tests unseen for more than
+// PruneAfterRuns merges. base is not modified.
+func Merge(base File, runID string, reports []Report) (File, error) {
 	if err := base.validate(); err != nil {
 		return File{}, err
+	}
+
+	if runID != "" {
+		if err := ValidateRunID(runID); err != nil {
+			return File{}, fmt.Errorf("%w: invalid run ID %q: %v", ErrInvalidReport, runID, err)
+		}
+
+		if base.HasMergedRun(runID) {
+			return File{}, fmt.Errorf("%w: run %q was already merged", ErrAlreadyMerged, runID)
+		}
 	}
 
 	// Merging nothing would age every test without seeing any.
@@ -41,8 +55,16 @@ func Merge(base File, reports []Report) (File, error) {
 		return File{}, err
 	}
 
+	mergedRuns := slices.Clone(base.MergedRuns)
+	if runID != "" {
+		mergedRuns = append(mergedRuns, runID)
+		if len(mergedRuns) > MaxMergedRuns {
+			mergedRuns = slices.Clone(mergedRuns[len(mergedRuns)-MaxMergedRuns:])
+		}
+	}
+
 	run := base.Run + 1
-	out := File{Run: run, Tests: make(map[string]Entry, len(base.Tests))}
+	out := File{Run: run, MergedRuns: mergedRuns, Tests: make(map[string]Entry, len(base.Tests))}
 
 	for id, e := range base.Tests {
 		out.Tests[id] = Entry{Samples: slices.Clone(e.Samples), LastSeen: e.LastSeen}

@@ -215,7 +215,7 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 // runReport turns report totals into observations. A file with a failure
 // records no time.
 func runReport(m manifest.Manifest, files map[string]junit.File) (manifest.RunReport, int) {
-	report := manifest.RunReport{Index: m.Index, Machines: m.Machines, Tests: make(timing.Report, len(files))}
+	report := manifest.RunReport{Index: m.Index, Machines: m.Machines, RunID: m.RunID, Tests: make(timing.Report, len(files))}
 	failed := 0
 
 	for id, f := range files {

@@ -115,6 +115,11 @@ func TestDetectProviders(t *testing.T) {
 			wantRecognized: ci.ProviderForgejo,
 		},
 		{
+			name:           "Forgejo Actions with GitHub compat vars recognizes Forgejo",
+			vars:           map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true"},
+			wantRecognized: ci.ProviderForgejo,
+		},
+		{
 			name:           "Woodpecker CI recognition-only",
 			vars:           map[string]string{"CI": "woodpecker"},
 			wantRecognized: ci.ProviderWoodpecker,
@@ -360,5 +365,193 @@ func TestDetectBunpoVars(t *testing.T) {
 				t.Fatalf("error = %q; want %q", env.BunpoTotal.Err, want)
 			}
 		})
+	}
+}
+
+func TestDetectRunIDProviders(t *testing.T) {
+	tests := []struct {
+		name         string
+		vars         map[string]string
+		wantOK       bool
+		wantProvider ci.Provider
+		wantVar      string
+		wantRaw      string
+	}{
+		{
+			name:   "empty environment",
+			vars:   nil,
+			wantOK: false,
+		},
+		{
+			name:         "GitHub Actions uses GITHUB_RUN_ID",
+			vars:         map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "987654321"},
+			wantOK:       true,
+			wantProvider: ci.ProviderGitHub,
+			wantVar:      "GITHUB_RUN_ID",
+			wantRaw:      "987654321",
+		},
+		{
+			name:         "Forgejo Actions uses FORGEJO_RUN_ID even when GITHUB_* are also set",
+			vars:         map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true", "FORGEJO_RUN_ID": "fg-42", "GITHUB_RUN_ID": "gh-42"},
+			wantOK:       true,
+			wantProvider: ci.ProviderForgejo,
+			wantVar:      "FORGEJO_RUN_ID",
+			wantRaw:      "fg-42",
+		},
+		{
+			name:         "Forgejo Actions falls back to GITHUB_RUN_ID when FORGEJO_RUN_ID is unset",
+			vars:         map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "gh-99"},
+			wantOK:       true,
+			wantProvider: ci.ProviderForgejo,
+			wantVar:      "GITHUB_RUN_ID",
+			wantRaw:      "gh-99",
+		},
+		{
+			name:         "GitLab CI uses CI_PIPELINE_ID",
+			vars:         map[string]string{"GITLAB_CI": "true", "CI_PIPELINE_ID": "55512"},
+			wantOK:       true,
+			wantProvider: ci.ProviderGitLab,
+			wantVar:      "CI_PIPELINE_ID",
+			wantRaw:      "55512",
+		},
+		{
+			name:         "Buildkite uses BUILDKITE_BUILD_ID",
+			vars:         map[string]string{"BUILDKITE": "true", "BUILDKITE_BUILD_ID": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},
+			wantOK:       true,
+			wantProvider: ci.ProviderBuildkite,
+			wantVar:      "BUILDKITE_BUILD_ID",
+			wantRaw:      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+		},
+		{
+			name:         "CircleCI uses CIRCLE_WORKFLOW_ID",
+			vars:         map[string]string{"CIRCLECI": "true", "CIRCLE_WORKFLOW_ID": "f47ac10b-58cc-4372-a567-0e02b2c3d479"},
+			wantOK:       true,
+			wantProvider: ci.ProviderCircleCI,
+			wantVar:      "CIRCLE_WORKFLOW_ID",
+			wantRaw:      "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+		},
+		{
+			name:         "Woodpecker CI uses CI_PIPELINE_NUMBER",
+			vars:         map[string]string{"CI": "woodpecker", "CI_PIPELINE_NUMBER": "17"},
+			wantOK:       true,
+			wantProvider: ci.ProviderWoodpecker,
+			wantVar:      "CI_PIPELINE_NUMBER",
+			wantRaw:      "17",
+		},
+		{
+			name:         "Jenkins uses BUILD_TAG and allows spaces",
+			vars:         map[string]string{"JENKINS_URL": "https://ci.example.com/", "BUILD_TAG": "jenkins-my team app-main-42"},
+			wantOK:       true,
+			wantProvider: ci.ProviderJenkins,
+			wantVar:      "BUILD_TAG",
+			wantRaw:      "jenkins-my team app-main-42",
+		},
+		{
+			name:   "provider marker without run ID var returns unset",
+			vars:   map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": ""},
+			wantOK: false,
+		},
+		{
+			name:   "run ID var ignored without provider marker",
+			vars:   map[string]string{"GITHUB_RUN_ID": "123"},
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := ci.Detect(mapEnv(tc.vars), testMaxMachines)
+			got, ok, err := env.ProviderRunID()
+			if err != nil {
+				t.Fatalf("ProviderRunID() err = %v", err)
+			}
+			if ok != tc.wantOK {
+				t.Fatalf("ProviderRunID() ok = %t; want %t (%+v)", ok, tc.wantOK, got)
+			}
+			if !ok {
+				return
+			}
+			if got.Provider != tc.wantProvider || got.Var.Name != tc.wantVar || got.Var.Raw != tc.wantRaw {
+				t.Fatalf("ProviderRunID() = %+v; want provider=%q var=%q raw=%q", got, tc.wantProvider, tc.wantVar, tc.wantRaw)
+			}
+		})
+	}
+}
+
+func TestDetectRunIDErrorsAndValidation(t *testing.T) {
+	t.Run("BUNPO_RUN_ID empty is unset", func(t *testing.T) {
+		env := ci.Detect(mapEnv(map[string]string{"BUNPO_RUN_ID": ""}), testMaxMachines)
+		if env.BunpoRunID.Set || env.BunpoRunID.Err != nil {
+			t.Fatalf("BunpoRunID = %+v; want unset", env.BunpoRunID)
+		}
+	})
+
+	t.Run("multiple providers supplying run IDs fail naming both", func(t *testing.T) {
+		env := ci.Detect(mapEnv(map[string]string{
+			"GITHUB_ACTIONS": "true",
+			"GITHUB_RUN_ID":  "123",
+			"GITLAB_CI":      "true",
+			"CI_PIPELINE_ID": "456",
+		}), testMaxMachines)
+		_, _, err := env.ProviderRunID()
+		if err == nil {
+			t.Fatal("ProviderRunID() = nil; want conflict error")
+		}
+		for _, sub := range []string{"GitLab CI", "GitHub Actions", "BUNPO_RUN_ID"} {
+			if !strings.Contains(err.Error(), sub) {
+				t.Fatalf("error %q missing %q", err, sub)
+			}
+		}
+	})
+
+	t.Run("invalid provider run ID names provider and variable", func(t *testing.T) {
+		env := ci.Detect(mapEnv(map[string]string{
+			"JENKINS_URL": "https://ci.example.com/",
+			"BUILD_TAG":   "bad\ntag",
+		}), testMaxMachines)
+		_, _, err := env.ProviderRunID()
+		if err == nil {
+			t.Fatal("ProviderRunID() = nil; want error")
+		}
+		for _, sub := range []string{"Jenkins", "BUILD_TAG", "control"} {
+			if !strings.Contains(err.Error(), sub) {
+				t.Fatalf("error %q missing %q", err, sub)
+			}
+		}
+	})
+
+	bad := []struct {
+		name    string
+		raw     string
+		wantSub string
+	}{
+		{"empty", "", "empty"},
+		{"whitespace only", "   \t", "control"},
+		{"spaces only", "   ", "whitespace"},
+		{"over 256 bytes", strings.Repeat("a", ci.MaxRunIDBytes+1), "256 byte limit"},
+		{"invalid UTF-8", "bad\xffid", "UTF-8"},
+		{"ASCII NUL", "a\x00b", "control"},
+		{"ASCII newline", "a\nb", "control"},
+		{"ASCII DEL", "a\x7fb", "control"},
+		{"C1 CSI control", "a\u009bb", "control"},
+	}
+
+	for _, tc := range bad {
+		t.Run("ValidateRunID/"+tc.name, func(t *testing.T) {
+			err := ci.ValidateRunID(tc.raw)
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("ValidateRunID(%q) = %v; want error mentioning %q", tc.raw, err, tc.wantSub)
+			}
+		})
+	}
+
+	// Exactly 256 bytes and multi-byte UTF-8 with spaces are valid.
+	for _, good := range []string{
+		strings.Repeat("x", ci.MaxRunIDBytes),
+		"jenkins-日本語 build-42",
+	} {
+		if err := ci.ValidateRunID(good); err != nil {
+			t.Fatalf("ValidateRunID(%q) = %v; want nil", good, err)
+		}
 	}
 }

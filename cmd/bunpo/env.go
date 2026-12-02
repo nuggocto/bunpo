@@ -51,6 +51,109 @@ func (r resolvedInt) indexLabel() string {
 	return r.label()
 }
 
+type resolvedString struct {
+	value    string
+	set      bool
+	source   sourceKind
+	flagName string
+	envVar   ci.EnvString
+	provider ci.Provider
+}
+
+func resolveRunID(flagSet bool, flagVal string, env ci.Env) (resolvedString, error) {
+	if flagSet {
+		if flagVal == "" {
+			return resolvedString{}, fmt.Errorf("--run-id must not be empty")
+		}
+
+		if err := ci.ValidateRunID(flagVal); err != nil {
+			return resolvedString{}, fmt.Errorf("--run-id=%q %v", flagVal, err)
+		}
+
+		return resolvedString{
+			value:    flagVal,
+			set:      true,
+			source:   sourceFlag,
+			flagName: "--run-id",
+		}, nil
+	}
+
+	if env.BunpoRunID.Set {
+		if env.BunpoRunID.Err != nil {
+			return resolvedString{}, env.BunpoRunID.Err
+		}
+
+		return resolvedString{
+			value:  env.BunpoRunID.Raw,
+			set:    true,
+			source: sourceBunpoEnv,
+			envVar: env.BunpoRunID,
+		}, nil
+	}
+
+	pr, ok, err := env.ProviderRunID()
+	if err != nil {
+		return resolvedString{}, err
+	}
+
+	if ok {
+		return resolvedString{
+			value:    pr.Var.Raw,
+			set:      true,
+			source:   sourceProvider,
+			envVar:   pr.Var,
+			provider: pr.Provider,
+		}, nil
+	}
+
+	return resolvedString{}, nil
+}
+
+const maxDisplayRunIDRunes = 48
+
+// shortRunID elides the middle of long run IDs past maxDisplayRunIDRunes runes
+// so both prefixes and trailing build numbers (such as Jenkins BUILD_TAG) stay
+// visible in info and success lines. Error messages do not shorten run IDs.
+func shortRunID(id string) string {
+	runes := []rune(id)
+	if len(runes) <= maxDisplayRunIDRunes {
+		return id
+	}
+
+	head := (maxDisplayRunIDRunes - 1) / 2
+	tail := maxDisplayRunIDRunes - 1 - head
+	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
+}
+
+func formatRunIDInfo(id string) string {
+	return strconv.Quote(shortRunID(id))
+}
+
+func formatRunIDError(id string) string {
+	if id == "" {
+		return "(no run ID)"
+	}
+
+	return strconv.Quote(id)
+}
+
+func runIDNote(r resolvedString) string {
+	if !r.set || r.value == "" {
+		return ""
+	}
+
+	switch r.source {
+	case sourceFlag:
+		return fmt.Sprintf(", run %s", formatRunIDInfo(r.value))
+	case sourceBunpoEnv:
+		return fmt.Sprintf(", run %s (from %s)", formatRunIDInfo(r.value), r.envVar.Name)
+	case sourceProvider:
+		return fmt.Sprintf(", run %s (from %s)", formatRunIDInfo(r.value), r.provider)
+	default:
+		return ""
+	}
+}
+
 func visitedFlags(fs *flag.FlagSet) map[string]bool {
 	seen := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) {

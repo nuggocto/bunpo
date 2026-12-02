@@ -63,10 +63,11 @@ func isQueueInvocation(args []string) (queueURL string, rest []string, ok bool) 
 }
 
 func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("queue", "--queue URL --build ID [--index N] [--total M] [--dir DIR] --report PATH... [flags] < tests.txt -- command args...\n       bunpo --queue URL --build ID --status [--dir DIR]", con)
+	fs := newFlags("queue", "--queue URL --build ID [--index N] [--total M] [--dir DIR] --report PATH... [flags] < tests.txt -- command args...\n       bunpo --queue URL --build ID --status [--dir DIR] [--run-id ID]", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	buildID := fs.String("build", "", "build identifier (required)")
 	statusMode := fs.Bool("status", false, "print build verdict and write report-0.json when resolved")
+	runIDFlag := fs.String("run-id", "", "identifier for this CI run with --status (from BUNPO_RUN_ID or CI env if unset)")
 	indexFlag := fs.Int("index", 0, "optional machine index metadata, 0 to 255 (from BUNPO_INDEX or CI env if unset)")
 	totalFlag := fs.Int("total", 0, "number of parallel machines in worker mode (from BUNPO_TOTAL or CI env if unset)")
 	var reportPaths stringList
@@ -105,9 +106,17 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	visited := visitedFlags(fs.FlagSet)
+
 	if *statusMode {
 		if fs.NArg() > 0 {
 			return fs.fail("unexpected argument %q with --status", fs.Arg(0))
+		}
+
+		env := ci.Detect(getenv, queue.MaxMachines)
+		runID, err := resolveRunID(visited["run-id"], *runIDFlag, env)
+		if err != nil {
+			return fs.fail("%v", err)
 		}
 
 		tok := getenv("BUNPO_QUEUE_READ_TOKEN")
@@ -128,10 +137,13 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 			return err
 		}
 
-		return runQueueStatus(ctx, client, *buildID, *dir, con)
+		return runQueueStatus(ctx, client, *buildID, *dir, runID, con)
 	}
 
-	visited := visitedFlags(fs.FlagSet)
+	if visited["run-id"] {
+		return fs.fail("--run-id is only valid with --status")
+	}
+
 	env := ci.Detect(getenv, queue.MaxMachines)
 
 	tot, err := resolveTotal(visited["total"], *totalFlag, env, true, queue.MaxMachines)
@@ -324,7 +336,7 @@ func formatQueueRunError(err error) error {
 	return checkFailed("%v", err)
 }
 
-func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir string, con *console) error {
+func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir string, runID resolvedString, con *console) error {
 	root, err := openDir(dir, true)
 	if err != nil {
 		return err
@@ -371,6 +383,7 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 	}
 
 	if res.HasReport {
+		res.Report.RunID = runID.value
 		data, err := manifest.EncodeRunReport(res.Report)
 		if err != nil {
 			return err
@@ -380,7 +393,7 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 			return err
 		}
 
-		con.info("wrote %s (%d files) for bunpo merge", reportName(0), len(res.Report.Tests))
+		con.info("wrote %s (%d files)%s for bunpo merge", reportName(0), len(res.Report.Tests), runIDNote(runID))
 	}
 
 	if st.Verdict == queue.VerdictPassed {

@@ -97,6 +97,44 @@ func TestVerify(t *testing.T) {
 			input:     input,
 			want:      []string{"1 test assigned but not in the input: gone.py"},
 		},
+
+		{
+			name: "one machine from another run reports run mismatch first with majority phrasing",
+			manifests: []manifest.Manifest{
+				{Index: 0, Machines: 3, RunID: "run-2", Digest: digestA, Tests: []string{"a.py", "d.py"}},
+				{Index: 1, Machines: 3, RunID: "run-1", Digest: digestB, Tests: []string{"b.py"}},
+				{Index: 2, Machines: 3, RunID: "run-2", Digest: digestA, Tests: []string{"c.py"}},
+			},
+			input: input,
+			want: []string{
+				`machine 1 came from a different run than the other machines: "run-2" on machines 0, 2; "run-1" on machine 1`,
+				"machine 1 split a different input or used different timings",
+			},
+		},
+
+		{
+			name: "different runs with no majority and empty run ID",
+			manifests: []manifest.Manifest{
+				{Index: 0, Machines: 2, RunID: "run-2", Digest: digestA, Tests: []string{"a.py", "b.py"}},
+				{Index: 1, Machines: 2, RunID: "", Digest: digestA, Tests: []string{"c.py", "d.py"}},
+			},
+			input: input,
+			want: []string{
+				`machines came from different runs: (no run ID) on machine 1; "run-2" on machine 0`,
+			},
+		},
+
+		{
+			name: "long run IDs are not truncated in verify errors",
+			manifests: []manifest.Manifest{
+				{Index: 0, Machines: 2, RunID: "jenkins-very-long-organization-and-project-name-main-100", Digest: digestA, Tests: []string{"a.py", "b.py"}},
+				{Index: 1, Machines: 2, RunID: "jenkins-very-long-organization-and-project-name-main-101", Digest: digestA, Tests: []string{"c.py", "d.py"}},
+			},
+			input: input,
+			want: []string{
+				`"jenkins-very-long-organization-and-project-name-main-100"`,
+			},
+		},
 	}
 
 	for _, tc := range tests {

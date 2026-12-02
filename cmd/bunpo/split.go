@@ -13,11 +13,12 @@ import (
 )
 
 func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("split", "split [--index N] [--total M] [--dir DIR] [--plan] < tests.txt", con)
+	fs := newFlags("split", "split [--index N] [--total M] [--dir DIR] [--plan] [--run-id ID] < tests.txt", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	indexFlag := fs.Int("index", 0, "this machine's index, from 0 to total-1 (from BUNPO_INDEX or CI env if unset)")
 	totalFlag := fs.Int("total", 0, "number of machines (from BUNPO_TOTAL or CI env if unset; optional with --plan)")
 	fromPlan := fs.Bool("plan", false, "take this machine's share from plan.json instead of stdin")
+	runIDFlag := fs.String("run-id", "", "identifier for this CI run (from BUNPO_RUN_ID or CI env if unset)")
 
 	if err := fs.parse(args); err != nil {
 		return err
@@ -36,6 +37,11 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 	}
 
 	idx, err := resolveIndex(visited["index"], *indexFlag, env, true, split.MaxMachines)
+	if err != nil {
+		return fs.fail("%v", err)
+	}
+
+	runID, err := resolveRunID(visited["run-id"], *runIDFlag, env)
 	if err != nil {
 		return fs.fail("%v", err)
 	}
@@ -77,9 +83,9 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 
 	var m manifest.Manifest
 	if *fromPlan {
-		m, err = shareFromPlan(root, *dir, idx, tot, con)
+		m, err = shareFromPlan(root, *dir, idx, tot, runID, con)
 	} else {
-		m, err = shareFromList(root, *dir, stdin, idx, tot, con)
+		m, err = shareFromList(root, *dir, stdin, idx, tot, runID, con)
 	}
 
 	if err != nil {
@@ -124,7 +130,7 @@ func printTests(stdout io.Writer, ids []string) error {
 	return w.Flush()
 }
 
-func shareFromList(root *os.Root, dir string, stdin io.Reader, idx, tot resolvedInt, con *console) (manifest.Manifest, error) {
+func shareFromList(root *os.Root, dir string, stdin io.Reader, idx, tot resolvedInt, runID resolvedString, con *console) (manifest.Manifest, error) {
 	p, found, err := splitList(root, dir, stdin, tot.value, con)
 	if err != nil {
 		return manifest.Manifest{}, err
@@ -136,17 +142,18 @@ func shareFromList(root *os.Root, dir string, stdin io.Reader, idx, tot resolved
 		predicted = ", predicted " + formatMS(p.Loads[idx.value])
 	}
 
-	con.info("machine %d of %d%s gets %d of %d tests%s", idx.value, tot.value, sourceNote(idx, tot), len(shard), len(p.Tests), predicted)
+	con.info("machine %d of %d%s gets %d of %d tests%s%s", idx.value, tot.value, sourceNote(idx, tot), len(shard), len(p.Tests), predicted, runIDNote(runID))
 
 	return manifest.Manifest{
 		Index:    idx.value,
 		Machines: tot.value,
+		RunID:    runID.value,
 		Digest:   manifest.HexDigest(p.Digest),
 		Tests:    shard,
 	}, nil
 }
 
-func shareFromPlan(root *os.Root, dir string, idx, tot resolvedInt, con *console) (manifest.Manifest, error) {
+func shareFromPlan(root *os.Root, dir string, idx, tot resolvedInt, runID resolvedString, con *console) (manifest.Manifest, error) {
 	data, ok, err := readFile(root, planName, manifest.MaxFileBytes)
 	if err != nil {
 		return manifest.Manifest{}, err
@@ -167,18 +174,23 @@ func shareFromPlan(root *os.Root, dir string, idx, tot resolvedInt, con *console
 
 	case idx.value >= p.Machines:
 		return manifest.Manifest{}, fmt.Errorf("%s but %s has machines 0 to %d", idx.indexLabel(), planName, p.Machines-1)
+
+	case p.RunID != runID.value:
+		return manifest.Manifest{}, checkFailed("%s has run ID %s, but this split has run ID %s",
+			planName, formatRunIDError(p.RunID), formatRunIDError(runID.value))
 	}
 
 	shard := p.Shards[idx.value]
-	con.info("machine %d of %d%s gets %d tests from %s", idx.value, p.Machines, sourceNote(idx, tot), len(shard), planName)
+	con.info("machine %d of %d%s gets %d tests from %s%s", idx.value, p.Machines, sourceNote(idx, tot), len(shard), planName, runIDNote(runID))
 
-	return manifest.Manifest{Index: idx.value, Machines: p.Machines, Digest: p.Digest, Tests: shard}, nil
+	return manifest.Manifest{Index: idx.value, Machines: p.Machines, RunID: runID.value, Digest: p.Digest, Tests: shard}, nil
 }
 
 func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("plan", "plan [--total M] [--dir DIR] < tests.txt", con)
+	fs := newFlags("plan", "plan [--total M] [--dir DIR] [--run-id ID] < tests.txt", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	totalFlag := fs.Int("total", 0, "number of machines (from BUNPO_TOTAL if unset)")
+	runIDFlag := fs.String("run-id", "", "identifier for this CI run (from BUNPO_RUN_ID or CI env if unset)")
 
 	if err := fs.parse(args); err != nil {
 		return err
@@ -194,6 +206,11 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 	// plan runs once outside the parallel jobs, so any CI provider total it
 	// sees describes the wrong job; take --total or BUNPO_TOTAL only.
 	tot, err := resolveTotal(visited["total"], *totalFlag, env, false, split.MaxMachines)
+	if err != nil {
+		return fs.fail("%v", err)
+	}
+
+	runID, err := resolveRunID(visited["run-id"], *runIDFlag, env)
 	if err != nil {
 		return fs.fail("%v", err)
 	}
@@ -219,7 +236,7 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return err
 	}
 
-	plan := manifest.Plan{Machines: tot.value, Digest: manifest.HexDigest(p.Digest), Shards: p.Shards}
+	plan := manifest.Plan{Machines: tot.value, RunID: runID.value, Digest: manifest.HexDigest(p.Digest), Shards: p.Shards}
 	data, err := manifest.EncodePlan(plan)
 	if err != nil {
 		return err
@@ -229,7 +246,7 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return err
 	}
 
-	con.info("planned %d tests across %d machines%s in %s", len(p.Tests), tot.value, sourceNote(resolvedInt{}, tot), planName)
+	con.info("planned %d tests across %d machines%s in %s%s", len(p.Tests), tot.value, sourceNote(resolvedInt{}, tot), planName, runIDNote(runID))
 	return nil
 }
 

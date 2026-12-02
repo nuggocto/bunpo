@@ -2,6 +2,7 @@ package timing_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -54,7 +55,7 @@ func TestDecode(t *testing.T) {
 		want timing.File
 	}{
 		{
-			name: "tests with and without samples",
+			name: "v1 tests with and without samples",
 			data: `{"version":1,"run":4,"tests":{` +
 				`"a.py":{"samples":[10,20],"last_seen":4},` +
 				`"b.py":{"samples":[],"last_seen":2}}}`,
@@ -65,8 +66,24 @@ func TestDecode(t *testing.T) {
 		},
 
 		{
-			name: "no tests yet",
+			name: "v1 no tests yet",
 			data: `{"version":1,"run":0,"tests":{}}`,
+			want: timing.File{Run: 0, Tests: map[string]timing.Entry{}},
+		},
+
+		{
+			name: "v2 with merged runs",
+			data: `{"version":2,"run":2,"merged_runs":["run-1","run-2"],"tests":{"a.py":{"samples":[10],"last_seen":2}}}`,
+			want: timing.File{
+				Run:        2,
+				MergedRuns: []string{"run-1", "run-2"},
+				Tests:      map[string]timing.Entry{"a.py": {Samples: []int64{10}, LastSeen: 2}},
+			},
+		},
+
+		{
+			name: "v2 with empty merged runs",
+			data: `{"version":2,"run":0,"merged_runs":[],"tests":{}}`,
 			want: timing.File{Run: 0, Tests: map[string]timing.Entry{}},
 		},
 	}
@@ -89,16 +106,34 @@ func TestDecode(t *testing.T) {
 }
 
 func TestDecodeRejects(t *testing.T) {
+	tooManyRuns := make([]string, timing.MaxMergedRuns+1)
+	for i := range tooManyRuns {
+		tooManyRuns[i] = fmt.Sprintf(`"r%d"`, i)
+	}
+
 	tests := []struct {
 		name    string
 		data    string
 		wantErr error
 		wantMsg string
 	}{
-		{"newer version", `{"version":2,"run":0,"tests":{},"new_field":1}`, timing.ErrUnsupportedVersion, "version 2"},
-		{"missing version", `{"run":0,"tests":{}}`, timing.ErrUnsupportedVersion, "version 0"},
+		{"newer version", `{"version":3,"run":0,"tests":{},"new_field":1}`, timing.ErrUnsupportedVersion, "this build reads version 1 or 2"},
+		{"missing version", `{"run":0,"tests":{}}`, timing.ErrUnsupportedVersion, "this build reads version 1 or 2"},
 		{"not JSON", `run=1`, timing.ErrInvalidFile, ""},
-		{"unknown member", `{"version":1,"run":0,"tests":{},"extra":true}`, timing.ErrInvalidFile, "extra"},
+		{"unknown member", `{"version":2,"run":0,"merged_runs":[],"tests":{},"extra":true}`, timing.ErrInvalidFile, "extra"},
+		{"v1 does not allow merged_runs", `{"version":1,"run":0,"merged_runs":[],"tests":{}}`, timing.ErrInvalidFile, "version 1 does not allow"},
+		{"v1 does not allow null merged_runs", `{"version":1,"run":0,"merged_runs":null,"tests":{}}`, timing.ErrInvalidFile, "version 1 does not allow"},
+		{"v2 missing merged_runs", `{"version":2,"run":0,"tests":{}}`, timing.ErrInvalidFile, `no "merged_runs" member`},
+		{"v2 null merged_runs", `{"version":2,"run":0,"merged_runs":null,"tests":{}}`, timing.ErrInvalidFile, `no "merged_runs" member`},
+		{"v2 non-array merged_runs", `{"version":2,"run":0,"merged_runs":"r1","tests":{}}`, timing.ErrInvalidFile, "expected array"},
+		{"v2 null merged_runs element", `{"version":2,"run":1,"merged_runs":[null],"tests":{}}`, timing.ErrInvalidFile, "null"},
+		{"v2 empty merged run ID", `{"version":2,"run":1,"merged_runs":[""],"tests":{}}`, timing.ErrInvalidFile, "invalid merged run ID"},
+		{"v2 whitespace merged run ID", `{"version":2,"run":1,"merged_runs":["   "],"tests":{}}`, timing.ErrInvalidFile, "whitespace"},
+		{"v2 control char merged run ID", `{"version":2,"run":1,"merged_runs":["a\nb"],"tests":{}}`, timing.ErrInvalidFile, "control"},
+		{"v2 oversized merged run ID", `{"version":2,"run":1,"merged_runs":["` + strings.Repeat("a", timing.MaxRunIDBytes+1) + `"],"tests":{}}`, timing.ErrInvalidFile, "256 byte limit"},
+		{"v2 duplicate merged run ID", `{"version":2,"run":2,"merged_runs":["r1","r1"],"tests":{}}`, timing.ErrInvalidFile, "more than once"},
+		{"v2 merged runs over 30", `{"version":2,"run":40,"merged_runs":[` + strings.Join(tooManyRuns, ",") + `],"tests":{}}`, timing.ErrInvalidFile, "limit is 30"},
+		{"v2 merged runs exceed run count", `{"version":2,"run":1,"merged_runs":["r1","r2"],"tests":{}}`, timing.ErrInvalidFile, "exceeding run count 1"},
 		{"duplicate test", `{"version":1,"run":1,"tests":{"a.py":{"samples":[1],"last_seen":1},"a.py":{"samples":[2],"last_seen":1}}}`, timing.ErrInvalidFile, "duplicate"},
 		{"invalid UTF-8 name", "{\"version\":1,\"run\":1,\"tests\":{\"a\xff.py\":{\"samples\":[1],\"last_seen\":1}}}", timing.ErrInvalidFile, ""},
 		{"six samples", `{"version":1,"run":1,"tests":{"a.py":{"samples":[1,2,3,4,5,6],"last_seen":1}}}`, timing.ErrInvalidFile, "a.py"},
@@ -148,27 +183,35 @@ func TestDecodeRejectsOversizedFile(t *testing.T) {
 
 func TestEncodeFormat(t *testing.T) {
 	// Pins the wire format. Changing it needs a new FormatVersion.
-	f := timing.File{Run: 2, Tests: map[string]timing.Entry{
-		"b.py": {LastSeen: 1},
-		"a.py": {Samples: []int64{5, 7}, LastSeen: 2},
-	}}
+	f := timing.File{
+		Run:        2,
+		MergedRuns: []string{"run-1", "run-2"},
+		Tests: map[string]timing.Entry{
+			"b.py": {LastSeen: 1},
+			"a.py": {Samples: []int64{5, 7}, LastSeen: 2},
+		},
+	}
 	got, err := timing.Encode(f)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := `{"version":1,"run":2,"tests":{"a.py":{"samples":[5,7],"last_seen":2},"b.py":{"samples":[],"last_seen":1}}}`
+	want := `{"version":2,"run":2,"merged_runs":["run-1","run-2"],"tests":{"a.py":{"samples":[5,7],"last_seen":2},"b.py":{"samples":[],"last_seen":1}}}`
 	if string(got) != want {
 		t.Fatalf("Encode =\n%s\nwant\n%s", got, want)
 	}
 }
 
 func TestEncodeRoundTrip(t *testing.T) {
-	f := timing.File{Run: 9, Tests: map[string]timing.Entry{
-		"dir/a_test.go": {Samples: []int64{1, 2, 3, 4, 5}, LastSeen: 9},
-		"z.spec.js":     {Samples: []int64{0}, LastSeen: 3},
-		"never-passed":  {LastSeen: 8},
-	}}
+	f := timing.File{
+		Run:        9,
+		MergedRuns: []string{"run-7", "jenkins-my app-9"},
+		Tests: map[string]timing.Entry{
+			"dir/a_test.go": {Samples: []int64{1, 2, 3, 4, 5}, LastSeen: 9},
+			"z.spec.js":     {Samples: []int64{0}, LastSeen: 3},
+			"never-passed":  {LastSeen: 8},
+		},
+	}
 	data, err := timing.Encode(f)
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +259,10 @@ func assertFile(t *testing.T, got, want timing.File) {
 
 	if got.Run != want.Run {
 		t.Fatalf("Run = %d; want %d", got.Run, want.Run)
+	}
+
+	if !slices.Equal(got.MergedRuns, want.MergedRuns) {
+		t.Fatalf("MergedRuns = %q; want %q", got.MergedRuns, want.MergedRuns)
 	}
 
 	if len(got.Tests) != len(want.Tests) {
