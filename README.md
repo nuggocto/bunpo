@@ -27,6 +27,7 @@ workflow:
 - [RSpec](docs/guides/rspec.md)
 - [Playwright](docs/guides/playwright.md)
 - [bun test](docs/guides/bun.md)
+- [Minitest](docs/guides/minitest.md)
 
 In GitHub Actions, one step installs Bunpō:
 

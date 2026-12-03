@@ -28,6 +28,7 @@ func TestGolden(t *testing.T) {
 		{"playwright", junit.Classname, "fast.spec.js", "slow.spec.js", "sub/fails.spec.js", "sub/skips.spec.js"},
 		{"rspec", junit.FileAttribute, "./spec/fast_spec.rb", "./spec/slow_spec.rb", "./spec/sub/fails_spec.rb", "./spec/sub/skips_spec.rb"},
 		{"bun", junit.FileAttribute, "tests/fast.test.js", "tests/slow.test.js", "tests/sub/fails.test.js", "tests/sub/skips.test.js"},
+		{"minitest", junit.FileAttribute, "test/fast_test.rb", "test/slow_test.rb", "test/sub/fails_test.rb", "test/sub/skips_test.rb"},
 	}
 
 	for _, tc := range tests {

@@ -15,6 +15,8 @@ RSPEC_JUNIT=0.8.0
 # RSpec needs erb, which some Ruby packages leave out.
 ERB=6.0.7
 BUN=1.4.5
+MINITEST=6.1.0
+MINITEST_REPORTERS=1.8.0
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -119,4 +121,16 @@ if want bun; then
 	prepare bun
 	bun test --reporter=junit --reporter-outfile=report.xml >/dev/null 2>&1 || true
 	keep bun
+fi
+
+if want minitest; then
+	prepare minitest
+	gems="$work/.gems"
+	gem install --install-dir "$gems" --no-document --silent \
+		"minitest:$MINITEST" "minitest-reporters:$MINITEST_REPORTERS"
+	GEM_HOME="$gems" GEM_PATH="$gems:$(gem env gempath)" ruby -Ilib:test -rminitest/autorun -rminitest/reporters \
+		-e 'Minitest::Reporters.use! Minitest::Reporters::JUnitReporter.new("junit", true, single_file: true); ARGV.each { |f| require File.expand_path(f) }; ARGV.clear' \
+		-- test/fast_test.rb test/slow_test.rb test/sub/fails_test.rb test/sub/skips_test.rb >/dev/null || true
+	mv junit/TEST-minitest.xml report.xml
+	keep minitest
 fi

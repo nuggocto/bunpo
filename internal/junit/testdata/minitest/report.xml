@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="SkipsTest" filepath="test/sub/skips_test.rb" skipped="1" failures="0" errors="0" tests="2" assertions="1" time="1.3785000192001462e-05">
+    <testcase name="test_is_skipped" lineno="8" classname="SkipsTest" assertions="0" time="1.1566000466700643e-05" file="test/sub/skips_test.rb">
+    <skipped type="Minitest::Skip"/>
+    </testcase>
+    <testcase name="test_passes" lineno="4" classname="SkipsTest" assertions="1" time="2.2189997253008187e-06" file="test/sub/skips_test.rb">
+    </testcase>
+  </testsuite>
+  <testsuite name="FailsTest" filepath="test/sub/fails_test.rb" skipped="0" failures="1" errors="0" tests="2" assertions="2" time="1.8238002667203546e-05">
+    <testcase name="test_fails" lineno="8" classname="FailsTest" assertions="1" time="1.6690002667019144e-05" file="test/sub/fails_test.rb">
+    <failure type="Minitest::Assertion" message="Expected: 2...">
+Failure:
+test_fails(Minitest::Result) [/tmp/bunpo-fixtures/.gems/gems/minitest-6.1.0/lib/minitest/assertions.rb:176]:
+Expected: 2
+  Actual: 1
+    </failure>
+    </testcase>
+    <testcase name="test_passes" lineno="4" classname="FailsTest" assertions="1" time="1.5480000001844019e-06" file="test/sub/fails_test.rb">
+    </testcase>
+  </testsuite>
+  <testsuite name="FastTest" filepath="test/fast_test.rb" skipped="0" failures="0" errors="0" tests="2" assertions="2" time="5.695997970178723e-06">
+    <testcase name="test_adds" lineno="4" classname="FastTest" assertions="1" time="3.534998540999368e-06" file="test/fast_test.rb">
+    </testcase>
+    <testcase name="test_upcases" lineno="8" classname="FastTest" assertions="1" time="2.1609994291793555e-06" file="test/fast_test.rb">
+    </testcase>
+  </testsuite>
+  <testsuite name="SlowTest" filepath="test/slow_test.rb" skipped="0" failures="0" errors="0" tests="1" assertions="0" time="0.15016725000168663">
+    <testcase name="test_waits" lineno="4" classname="SlowTest" assertions="0" time="0.15016725000168663" file="test/slow_test.rb">
+    </testcase>
+  </testsuite>
+</testsuites>

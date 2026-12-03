@@ -120,6 +120,19 @@ var runners = []runner{
 			"tests/a.test.js":          jsTest(`import { test } from "bun:test";`),
 		},
 	},
+
+	{
+		name: "minitest", testDir: "test", failing: "test/sub/fails_test.rb", reportFile: "junit/TEST-minitest.xml",
+		holdPath: "test/00_hold_test.rb",
+		holdBody: "require \"minitest/autorun\"\nclass HoldTest < Minitest::Test\n  def test_hold\n    if (m = ENV['BUNPO_KILL_MARKER'])\n      File.write(m, 'started')\n      sleep 20\n    end\n  end\nend\n",
+		killPath: "test/zz_kill_test.rb",
+		killBody: "require \"minitest/autorun\"\nclass KillTest < Minitest::Test\n  def test_kill\n    Process.kill('KILL', 0)\n  end\nend\n",
+		decoys: map[string]string{
+			"test/x/test/fast_test.rb": minitestTest("DecoyNestedTest"),
+			"test/[ab]_test.rb":        minitestTest("DecoyGlobTest"),
+			"test/a_test.rb":           minitestTest("DecoyATest"),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -178,6 +191,10 @@ test("kill", async () => {
 
 func rubyTest() string {
 	return "RSpec.describe(\"decoy\") { it(\"passes\") {} }\n"
+}
+
+func minitestTest(className string) string {
+	return "require \"minitest/autorun\"\nclass " + className + " < Minitest::Test\n  def test_decoy\n    assert true\n  end\nend\n"
 }
 
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
@@ -655,7 +672,7 @@ func checkFixturesDir(dir string) error {
 }
 
 // toolPath builds a PATH with bunpo, pytest, and a "bundle" that runs the
-// RSpec installed by generate.sh, ahead of the system PATH.
+// Ruby gems installed by generate.sh, ahead of the system PATH.
 func toolPath(work, bunpo, fixtures string) (string, error) {
 	if err := checkFixturesDir(fixtures); err != nil {
 		return "", err
@@ -675,7 +692,7 @@ func toolPath(work, bunpo, fixtures string) (string, error) {
 	}
 
 	gems := filepath.Join(fixtures, ".gems")
-	bundle := fmt.Sprintf("#!/usr/bin/env bash\n# Stands in for \"bundle exec\" with the gems generate.sh installed.\nshift\nGEM_HOME=%[1]s GEM_PATH=\"%[1]s:$(gem env gempath)\" exec %[1]s/bin/\"$@\"\n", gems)
+	bundle := fmt.Sprintf("#!/usr/bin/env bash\n# Stands in for \"bundle exec\" with the gems generate.sh installed.\nshift\nPATH=\"%[1]s/bin:$PATH\" GEM_HOME=\"%[1]s\" GEM_PATH=\"%[1]s:$(gem env gempath)\" exec \"$@\"\n", gems)
 	if err := os.WriteFile(filepath.Join(bin, "bundle"), []byte(bundle), 0o755); err != nil {
 		return "", err
 	}

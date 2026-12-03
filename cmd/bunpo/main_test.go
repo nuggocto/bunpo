@@ -290,6 +290,20 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "spec/fast_spec.rb",
 			fails:  "spec/sub/fails_spec.rb",
 		},
+
+		{
+			runner: "bun",
+			files:  []string{"tests/fast.test.js", "tests/slow.test.js", "tests/sub/fails.test.js", "tests/sub/skips.test.js"},
+			fast:   "tests/fast.test.js",
+			fails:  "tests/sub/fails.test.js",
+		},
+
+		{
+			runner: "minitest",
+			files:  []string{"test/fast_test.rb", "test/slow_test.rb", "test/sub/fails_test.rb", "test/sub/skips_test.rb"},
+			fast:   "test/fast_test.rb",
+			fails:  "test/sub/fails_test.rb",
+		},
 	}
 
 	for _, tc := range tests {

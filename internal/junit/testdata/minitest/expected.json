@@ -1,0 +1,1 @@
+{"test/fast_test.rb":{"ms":0,"cases":2,"skipped":0,"failed":false},"test/slow_test.rb":{"ms":150,"cases":1,"skipped":0,"failed":false},"test/sub/fails_test.rb":{"ms":0,"cases":2,"skipped":0,"failed":true},"test/sub/skips_test.rb":{"ms":0,"cases":2,"skipped":1,"failed":false}}
