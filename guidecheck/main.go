@@ -6,6 +6,10 @@
 // assigned files and fails when it should. It needs the runners that
 // internal/junit/testdata/generate.sh installs.
 //
+// Container runners need Docker on Linux, because --network=host behaves
+// differently on Docker Desktop. When docker is missing and -runners is unset,
+// guidecheck skips container runners and still checks the host runners.
+//
 //	internal/junit/testdata/generate.sh
 //	go build -o bin/bunpo ./cmd/bunpo
 //	go run ./guidecheck -bunpo bin/bunpo
@@ -27,6 +31,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -34,6 +39,7 @@ import (
 // runner describes one guide and the sample suite it runs on.
 type runner struct {
 	name       string
+	image      string // optional Docker image; empty runs on the host
 	testDir    string // removed to make discovery fail
 	failing    string // the sample file with a failing test
 	reportFile string // report written by run-batch.sh
@@ -133,6 +139,20 @@ var runners = []runner{
 			"test/a_test.rb":           minitestTest("DecoyATest"),
 		},
 	},
+
+	{
+		name: "cypress", image: "cypress/included:16.5.0",
+		testDir: "cypress/e2e", failing: "cypress/e2e/sub/fails.cy.js", reportFile: "bunpo-times.txt",
+		holdPath: "cypress/e2e/00_hold.cy.js",
+		holdBody: "describe(\"hold\", () => {\n  it(\"waits when marked\", () => {\n    cy.task(\"hold\", null, { timeout: 25000 });\n  });\n});\n",
+		killPath: "cypress/e2e/zz_kill.cy.js",
+		killBody: "describe(\"kill\", () => {\n  it(\"kills runner\", () => {\n    cy.task(\"kill\");\n  });\n});\n",
+		decoys: map[string]string{
+			"other/cypress/e2e/fast.cy.js": cypressTest(),
+			"cypress/e2e/[ab].cy.js":       cypressTest(),
+			"cypress/e2e/a.cy.js":          cypressTest(),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -197,12 +217,17 @@ func minitestTest(className string) string {
 	return "require \"minitest/autorun\"\nclass " + className + " < Minitest::Test\n  def test_decoy\n    assert true\n  end\nend\n"
 }
 
+func cypressTest() string {
+	return "describe(\"decoy\", () => {\n  it(\"passes\", () => {});\n});\n"
+}
+
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
 type guide struct {
 	machineScript      string
 	machineEnv         map[string]string
 	listCommand        string
 	vitestConfig       string
+	cypressConfig      string
 	queueBatchScript   string
 	queueMachineScript string
 	queueStatusScript  string
@@ -240,10 +265,14 @@ func run() int {
 		return 1
 	}
 
-	selected, err := selectRunners(*runnerFilter)
+	selected, skipped, err := selectRunners(*runnerFilter, dockerInPath())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "guidecheck:", err)
 		return 1
+	}
+
+	if len(skipped) > 0 {
+		fmt.Fprintf(os.Stderr, "guidecheck: docker not found; skipping container runners: %s\n", strings.Join(skipped, ", "))
 	}
 
 	if err := checkFixturesDir(*fixtures); err != nil {
@@ -264,6 +293,34 @@ func run() int {
 		return 1
 	}
 
+	containers := newContainerTracker()
+	baseEnv := execEnv{
+		work:       work,
+		fixtures:   *fixtures,
+		path:       path,
+		containers: containers,
+	}
+
+	var srvMu sync.Mutex
+	var activeSrv *queueServer
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		<-sigCh
+		containers.killAll()
+		srvMu.Lock()
+		s := activeSrv
+		srvMu.Unlock()
+		s.stop()
+		os.RemoveAll(work)
+		os.Exit(130)
+	}()
+	defer func() {
+		signal.Stop(sigCh)
+		containers.killAll()
+	}()
+
 	guides := make([]guide, len(selected))
 	for i, r := range selected {
 		g, err := readGuide(filepath.Join("docs", "guides", r.name+".md"))
@@ -280,13 +337,14 @@ func run() int {
 		t0 := time.Now()
 
 		for i, r := range selected {
+			renv := baseEnv.forRunner(r)
 			for _, s := range scenarios {
 				if s.decoys && r.decoys == nil {
 					continue
 				}
 
 				dir := filepath.Join(work, "static", r.name, strings.ReplaceAll(s.name, " ", "-"))
-				problem := check(dir, r, guides[i], s, path, *fixtures)
+				problem := check(dir, r, guides[i], s, renv)
 
 				result := "ok"
 				if problem != nil {
@@ -308,19 +366,10 @@ func run() int {
 			return 1
 		}
 
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-
-		go func() {
-			<-sigCh
-			srv.stop()
-			os.RemoveAll(work)
-			os.Exit(130)
-		}()
-		defer func() {
-			signal.Stop(sigCh)
-			srv.stop()
-		}()
+		srvMu.Lock()
+		activeSrv = srv
+		srvMu.Unlock()
+		defer srv.stop()
 
 		type row struct {
 			runner, scenario, result string
@@ -335,6 +384,7 @@ func run() int {
 
 			go func(idx int, r runner, g guide) {
 				defer wg.Done()
+				renv := baseEnv.forRunner(r)
 				var rows []row
 				for _, qs := range queueScenarios {
 					if qs.decoys && r.decoys == nil {
@@ -346,7 +396,7 @@ func run() int {
 					}
 
 					dir := filepath.Join(work, "queue", r.name, strings.ReplaceAll(qs.name, " ", "-"))
-					problem := checkQueue(dir, r, g, qs, path, *fixtures, srv.url)
+					problem := checkQueue(dir, r, g, qs, renv, srv.url)
 					res := "ok"
 					bad := false
 					if problem != nil {
@@ -382,9 +432,25 @@ func run() int {
 	return 0
 }
 
-func selectRunners(filter string) ([]runner, error) {
+func dockerInPath() bool {
+	_, err := exec.LookPath("docker")
+	return err == nil
+}
+
+func selectRunners(filter string, hasDocker bool) ([]runner, []string, error) {
 	if strings.TrimSpace(filter) == "" {
-		return runners, nil
+		var out []runner
+		var skipped []string
+		for _, r := range runners {
+			if r.image != "" && !hasDocker {
+				skipped = append(skipped, r.name)
+				continue
+			}
+
+			out = append(out, r)
+		}
+
+		return out, skipped, nil
 	}
 
 	byName := make(map[string]runner, len(runners))
@@ -402,7 +468,11 @@ func selectRunners(filter string) ([]runner, error) {
 
 		r, ok := byName[name]
 		if !ok {
-			return nil, fmt.Errorf("unknown runner %q", name)
+			return nil, nil, fmt.Errorf("unknown runner %q", name)
+		}
+
+		if r.image != "" && !hasDocker {
+			return nil, nil, fmt.Errorf("runner %q requires docker, which is not in PATH", r.name)
 		}
 
 		if !seen[name] {
@@ -412,28 +482,28 @@ func selectRunners(filter string) ([]runner, error) {
 	}
 
 	if len(out) == 0 {
-		return nil, errors.New("-runners must name at least one runner")
+		return nil, nil, errors.New("-runners must name at least one runner")
 	}
 
-	return out, nil
+	return out, nil, nil
 }
 
 // check runs one static scenario and returns what went wrong, if anything.
-func check(dir string, r runner, g guide, s scenario, path, fixtures string) error {
+func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 	var reports []string
 
 	for i := range s.machines {
 		m := filepath.Join(dir, fmt.Sprintf("machine-%d", i))
-		if err := prepareSuite(m, r, g, s, fixtures); err != nil {
+		if err := prepareSuite(m, r, g, s, renv.fixtures); err != nil {
 			return err
 		}
 
-		env := map[string]string{"INDEX": fmt.Sprint(i), "TOTAL": fmt.Sprint(s.machines), "PATH": path}
+		env := map[string]string{"INDEX": fmt.Sprint(i), "TOTAL": fmt.Sprint(s.machines), "PATH": renv.path}
 		for k, v := range g.machineEnv {
 			env[k] = v
 		}
 
-		code, output := shell(m, g.machineScript, "", env)
+		code, output := renv.shell(m, g.machineScript, "", env)
 
 		if s.noTests {
 			if code == 0 {
@@ -471,7 +541,7 @@ func check(dir string, r runner, g guide, s scenario, path, fixtures string) err
 	}
 
 	final := filepath.Join(dir, "final")
-	if err := prepareSuite(final, r, g, s, fixtures); err != nil {
+	if err := prepareSuite(final, r, g, s, renv.fixtures); err != nil {
 		return err
 	}
 
@@ -481,7 +551,7 @@ func check(dir string, r runner, g guide, s scenario, path, fixtures string) err
 		}
 	}
 
-	verifyCode, output := shell(final, g.listCommand+" | bunpo verify", "", map[string]string{"PATH": path})
+	verifyCode, output := renv.shell(final, g.listCommand+" | bunpo verify", "", map[string]string{"PATH": renv.path})
 	switch {
 	case s.noTests && verifyCode == 0:
 		return errors.New("verify passed with no test files to find")
@@ -494,7 +564,7 @@ func check(dir string, r runner, g guide, s scenario, path, fixtures string) err
 		return nil
 	}
 
-	if code, output := shell(final, "bunpo merge", "", map[string]string{"PATH": path}); code != 0 {
+	if code, output := renv.host().shell(final, "bunpo merge", "", map[string]string{"PATH": renv.path}); code != 0 {
 		return fmt.Errorf("merge exited %d\n%s", code, output)
 	}
 
@@ -529,6 +599,12 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 		}
 	}
 
+	if r.name == "cypress" && g.cypressConfig != "" {
+		if err := os.WriteFile(filepath.Join(dir, "cypress.config.js"), []byte(g.cypressConfig), 0o644); err != nil {
+			return err
+		}
+	}
+
 	if s.decoys {
 		for name, body := range r.decoys {
 			path := filepath.Join(dir, filepath.FromSlash(name))
@@ -553,6 +629,7 @@ var (
 	yamlBlock        = regexp.MustCompile("(?s)```yaml\n(.*?)```")
 	bashBlock        = regexp.MustCompile("(?s)```bash\n(.*?)```")
 	tsBlock          = regexp.MustCompile("(?s)```ts\n(.*?)```")
+	jsBlock          = regexp.MustCompile("(?s)```js\n(.*?)```")
 	machineStep      = regexp.MustCompile(`(?s)- name: Run this machine's tests\n        env:\n(.*?)        run: \|\n(.*?)\n      - `)
 	verifyStep       = regexp.MustCompile(`- name: Verify the assignment\n        run: (.*) \| bunpo verify\n`)
 	liveQueueSection = regexp.MustCompile(`(?s)\n## Live queue\n(.*?)(?:\n## |\z)`)
@@ -599,6 +676,10 @@ func readGuide(path string) (guide, error) {
 
 	if ts := tsBlock.FindSubmatch(data); ts != nil {
 		g.vitestConfig = strings.Replace(string(ts[1]), "    // ...your existing options\n", "", 1)
+	}
+
+	if js := jsBlock.FindSubmatch(data); js != nil {
+		g.cypressConfig = strings.Replace(string(js[1]), "    // ...your existing options\n", "", 1)
 	}
 
 	lq := liveQueueSection.FindSubmatch(data)
@@ -700,27 +781,148 @@ func toolPath(work, bunpo, fixtures string) (string, error) {
 	return strings.Join([]string{bin, filepath.Join(fixtures, ".venv", "bin"), os.Getenv("PATH")}, string(os.PathListSeparator)), nil
 }
 
-// shell runs script the way a GitHub Actions "shell: bash" step does.
-func shell(dir, script, stdin string, env map[string]string) (int, string) {
-	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(stdin)
-	cmd.Env = mergeEnv(env)
+// execEnv describes where guidecheck runs shell commands: on the host when
+// image is empty, or inside a Linux Docker container with same-path mounts.
+type execEnv struct {
+	work       string
+	fixtures   string
+	path       string
+	image      string
+	containers *containerTracker
+}
 
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+func (e execEnv) forRunner(r runner) execEnv {
+	e.image = r.image
+	return e
+}
+
+func (e execEnv) host() execEnv {
+	e.image = ""
+	return e
+}
+
+// containerTracker records live Docker container names so SIGINT/SIGTERM can
+// stop them before guidecheck exits.
+type containerTracker struct {
+	seq    atomic.Int64
+	mu     sync.Mutex
+	active map[string]struct{}
+}
+
+func newContainerTracker() *containerTracker {
+	return &containerTracker{active: make(map[string]struct{})}
+}
+
+func (c *containerTracker) next() (name string, displayNum int) {
+	n := int(c.seq.Add(1))
+	// With --network=host, parallel Xvfb containers share the host's abstract
+	// X11 socket namespace and collide on :99 unless each gets its own display.
+	return fmt.Sprintf("bunpo-gc-%d-%d", os.Getpid(), n), 200 + (os.Getpid()%100)*100 + n
+}
+
+func (c *containerTracker) add(name string) {
+	c.mu.Lock()
+	c.active[name] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *containerTracker) remove(name string) {
+	c.mu.Lock()
+	delete(c.active, name)
+	c.mu.Unlock()
+}
+
+func (c *containerTracker) killAll() {
+	c.mu.Lock()
+	names := slices.Collect(maps.Keys(c.active))
+	c.mu.Unlock()
+
+	for _, name := range names {
+		_ = exec.Command("docker", "kill", name).Run()
+	}
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func (e execEnv) dockerCmd(dir, homeDir, name string, displayNum int, script, stdin string, env map[string]string) *exec.Cmd {
+	args := []string{
+		"run", "--rm", "--init",
+		"--entrypoint", "",
+		"--name", name,
+		"-u", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"--network=host",
+		"-v", e.work + ":" + e.work,
+		"-v", e.fixtures + ":" + e.fixtures,
+		"-w", dir,
+		"-e", "HOME=" + homeDir,
+		"-e", fmt.Sprintf("XVFB_DISPLAY_NUM=%d", displayNum),
+	}
+	if stdin != "" {
+		args = append(args, "-i")
+	}
+
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		if k == "PATH" {
+			// Keep the image's PATH intact; prepend work/bin inside bash below.
+			continue
+		}
+
+		args = append(args, "-e", k+"="+env[k])
+	}
+
+	fullScript := "export PATH=" + shellQuote(filepath.Join(e.work, "bin")) + ":\"$PATH\"\n" + script
+	args = append(args, e.image, "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", fullScript)
+
+	cmd := exec.Command("docker", args...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+
+	return cmd
+}
+
+// shell runs script the way a GitHub Actions "shell: bash" step does, combining
+// stdout and stderr for diagnostics.
+func (e execEnv) shell(dir, script, stdin string, env map[string]string) (int, string) {
+	code, stdout, stderr := e.runShell(dir, script, stdin, env)
+	return code, stdout + stderr
+}
+
+func (e execEnv) runShell(dir, script, stdin string, env map[string]string) (int, string, string) {
+	var cmd *exec.Cmd
+	if e.image == "" {
+		cmd = exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.Env = mergeEnv(env)
+	} else {
+		name, displayNum := e.containers.next()
+		homeDir := filepath.Join(e.work, "home", name)
+		if err := os.MkdirAll(homeDir, 0o755); err != nil {
+			return -1, "", err.Error()
+		}
+
+		cmd = e.dockerCmd(dir, homeDir, name, displayNum, script, stdin, env)
+		e.containers.add(name)
+		defer e.containers.remove(name)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
 	err := cmd.Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-		return 0, out.String()
+		return 0, stdout.String(), stderr.String()
 
 	case errors.As(err, &exit):
-		return exit.ExitCode(), out.String()
+		return exit.ExitCode(), stdout.String(), stderr.String()
 
 	default:
-		return -1, err.Error()
+		return -1, stdout.String(), err.Error()
 	}
 }
 

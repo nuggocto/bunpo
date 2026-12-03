@@ -133,19 +133,19 @@ func (s *queueServer) stop() {
 	}
 }
 
-func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures, serverURL string) error {
+func checkQueue(dir string, r runner, g guide, qs queueScenario, renv execEnv, serverURL string) error {
 	if qs.emptyList {
-		return checkQueueEmpty(dir, r, g, path, fixtures, serverURL)
+		return checkQueueEmpty(dir, r, g, renv, serverURL)
 	}
 
 	if qs.noTests {
 		m := filepath.Join(dir, "machine-0")
-		if err := prepareQueueSuite(m, r, g, qs, fixtures); err != nil {
+		if err := prepareQueueSuite(m, r, g, qs, renv.fixtures); err != nil {
 			return err
 		}
 
-		env := queueEnv(path, serverURL, 0, 1, fmt.Sprintf("gc-%s-notests", r.name))
-		code, output := shell(m, g.queueMachineScript, "", env)
+		env := queueEnv(renv.path, serverURL, 0, 1, fmt.Sprintf("gc-%s-notests", r.name))
+		code, output := renv.shell(m, g.queueMachineScript, "", env)
 		if code == 0 {
 			return fmt.Errorf("queue run passed with no test files to find\n%s", output)
 		}
@@ -155,11 +155,11 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 
 	// Discover the expected canonical file list on a clean prepared copy.
 	probe := filepath.Join(dir, "probe")
-	if err := prepareQueueSuite(probe, r, g, qs, fixtures); err != nil {
+	if err := prepareQueueSuite(probe, r, g, qs, renv.fixtures); err != nil {
 		return err
 	}
 
-	expected, err := discoverFiles(probe, g.listCommand, path)
+	expected, err := discoverFiles(probe, g.listCommand, renv)
 	if err != nil {
 		return err
 	}
@@ -180,12 +180,12 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 	machineDirs := make([]string, qs.machines)
 	for i := range qs.machines {
 		m := filepath.Join(dir, fmt.Sprintf("machine-%d", i))
-		if err := prepareQueueSuite(m, r, g, qs, fixtures); err != nil {
+		if err := prepareQueueSuite(m, r, g, qs, renv.fixtures); err != nil {
 			return err
 		}
 
 		if qs.playwrightSetup {
-			code, out := shell(m, "npx playwright test --project=setup --no-deps --reporter=list", "", map[string]string{"PATH": path})
+			code, out := renv.shell(m, "npx playwright test --project=setup --no-deps --reporter=list", "", map[string]string{"PATH": renv.path})
 			if code != 0 {
 				return fmt.Errorf("machine %d setup project exited %d\n%s", i, code, out)
 			}
@@ -195,7 +195,7 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 	}
 
 	if qs.killMachine0 {
-		if err := runKilledMachineScenario(dir, machineDirs, machineScript, path, serverURL, buildRunID); err != nil {
+		if err := runKilledMachineScenario(dir, machineDirs, machineScript, renv, serverURL, buildRunID); err != nil {
 			return err
 		}
 	} else {
@@ -207,8 +207,8 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 
 			go func(idx int) {
 				defer wg.Done()
-				env := queueEnv(path, serverURL, idx, qs.machines, buildRunID)
-				codes[idx], outs[idx] = shell(machineDirs[idx], machineScript, "", env)
+				env := queueEnv(renv.path, serverURL, idx, qs.machines, buildRunID)
+				codes[idx], outs[idx] = renv.shell(machineDirs[idx], machineScript, "", env)
 			}(i)
 		}
 
@@ -233,13 +233,13 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 	}
 
 	statusEnv := map[string]string{
-		"PATH":                   path,
+		"PATH":                   renv.path,
 		"BUNPO_QUEUE_URL":        serverURL,
 		"BUNPO_QUEUE_READ_TOKEN": queueReadToken,
 		"GITHUB_RUN_ID":          buildRunID,
 		"GITHUB_RUN_ATTEMPT":     "1",
 	}
-	statusCode, statusOut := shell(final, g.queueStatusScript, "", statusEnv)
+	statusCode, statusOut := renv.host().shell(final, g.queueStatusScript, "", statusEnv)
 	wantStatus := 0
 	if qs.keepFailing || qs.killerFile {
 		wantStatus = 1
@@ -272,16 +272,16 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, path, fixtures,
 		return fmt.Errorf("report-0.json reported %q, want %q\n%s", reported, expected, statusOut)
 	}
 
-	if code, out := shell(final, g.queueMergeScript, "", map[string]string{"PATH": path}); code != 0 {
+	if code, out := renv.host().shell(final, g.queueMergeScript, "", map[string]string{"PATH": renv.path}); code != 0 {
 		return fmt.Errorf("merge exited %d\n%s", code, out)
 	}
 
 	return nil
 }
 
-func checkQueueEmpty(dir string, r runner, g guide, path, fixtures, serverURL string) error {
+func checkQueueEmpty(dir string, r runner, g guide, renv execEnv, serverURL string) error {
 	m := filepath.Join(dir, "empty")
-	if err := prepareQueueSuite(m, r, g, queueScenario{}, fixtures); err != nil {
+	if err := prepareQueueSuite(m, r, g, queueScenario{}, renv.fixtures); err != nil {
 		return err
 	}
 
@@ -290,8 +290,8 @@ func checkQueueEmpty(dir string, r runner, g guide, path, fixtures, serverURL st
 		return err
 	}
 
-	code, out := shell(m, "bash run-batch.sh", "", map[string]string{
-		"PATH":             path,
+	code, out := renv.shell(m, "bash run-batch.sh", "", map[string]string{
+		"PATH":             renv.path,
 		"BUNPO_TESTS_FILE": emptyFile,
 	})
 	if code != 0 {
@@ -303,14 +303,14 @@ func checkQueueEmpty(dir string, r runner, g guide, path, fixtures, serverURL st
 	}
 
 	// Empty stdin into bunpo --queue must fail without running tests.
-	env := queueEnv(path, serverURL, 0, 1, fmt.Sprintf("gc-%s-empty", r.name))
+	env := queueEnv(renv.path, serverURL, 0, 1, fmt.Sprintf("gc-%s-empty", r.name))
 	idx := strings.Index(g.queueMachineScript, "bunpo --queue")
 	if idx < 0 {
 		return errors.New("cannot locate bunpo --queue invocation in guide script")
 	}
 
 	emptyCmd := g.queueMachineScript[idx:]
-	code, out = shell(m, emptyCmd, "", env)
+	code, out = renv.shell(m, emptyCmd, "", env)
 	if code == 0 {
 		return fmt.Errorf("bunpo --queue with empty stdin succeeded\n%s", out)
 	}
@@ -322,15 +322,32 @@ func checkQueueEmpty(dir string, r runner, g guide, path, fixtures, serverURL st
 	return nil
 }
 
-func runKilledMachineScenario(dir string, machineDirs []string, script, path, serverURL, buildRunID string) error {
+func runKilledMachineScenario(dir string, machineDirs []string, script string, renv execEnv, serverURL, buildRunID string) error {
 	marker := filepath.Join(dir, "victim-started")
-	env0 := queueEnv(path, serverURL, 0, len(machineDirs), buildRunID)
+	env0 := queueEnv(renv.path, serverURL, 0, len(machineDirs), buildRunID)
 	env0["BUNPO_KILL_MARKER"] = marker
 
-	cmd0 := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
-	cmd0.Dir = machineDirs[0]
-	cmd0.Env = mergeEnv(env0)
-	cmd0.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var cmd0 *exec.Cmd
+	var kill0 func()
+	if renv.image == "" {
+		cmd0 = exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+		cmd0.Dir = machineDirs[0]
+		cmd0.Env = mergeEnv(env0)
+		cmd0.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		kill0 = func() { _ = syscall.Kill(-cmd0.Process.Pid, syscall.SIGKILL) }
+	} else {
+		cname, displayNum := renv.containers.next()
+		homeDir := filepath.Join(renv.work, "home", cname)
+		if err := os.MkdirAll(homeDir, 0o755); err != nil {
+			return fmt.Errorf("prepare container home: %w", err)
+		}
+
+		cmd0 = renv.dockerCmd(machineDirs[0], homeDir, cname, displayNum, script, "", env0)
+		renv.containers.add(cname)
+		defer renv.containers.remove(cname)
+		kill0 = func() { _ = exec.Command("docker", "kill", cname).Run() }
+	}
+
 	var out0 bytes.Buffer
 	cmd0.Stdout, cmd0.Stderr = &out0, &out0
 	if err := cmd0.Start(); err != nil {
@@ -340,7 +357,7 @@ func runKilledMachineScenario(dir string, machineDirs []string, script, path, se
 	done0 := make(chan error, 1)
 	go func() { done0 <- cmd0.Wait() }()
 
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	started := false
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(marker); err == nil {
@@ -356,17 +373,18 @@ func runKilledMachineScenario(dir string, machineDirs []string, script, path, se
 	}
 
 	if !started {
-		_ = syscall.Kill(-cmd0.Process.Pid, syscall.SIGKILL)
+		kill0()
 		<-done0
 		return fmt.Errorf("machine 0 never reached held batch\n%s", out0.String())
 	}
 
-	// Kill machine 0's entire process group mid-batch to simulate runner preemption.
-	_ = syscall.Kill(-cmd0.Process.Pid, syscall.SIGKILL)
+	// Kill machine 0 mid-batch (process group on host, docker kill in container)
+	// to simulate runner preemption.
+	kill0()
 	<-done0
 
-	env1 := queueEnv(path, serverURL, 1, len(machineDirs), buildRunID)
-	code1, out1 := shell(machineDirs[1], script, "", env1)
+	env1 := queueEnv(renv.path, serverURL, 1, len(machineDirs), buildRunID)
+	code1, out1 := renv.shell(machineDirs[1], script, "", env1)
 	if code1 != 0 {
 		return fmt.Errorf("surviving machine 1 exited %d\n%s", code1, out1)
 	}
@@ -402,6 +420,32 @@ func prepareQueueSuite(dir string, r runner, g guide, qs queueScenario, fixtures
 	if qs.killerFile {
 		p := filepath.Join(dir, filepath.FromSlash(r.killPath))
 		if err := os.WriteFile(p, []byte(r.killBody), 0o644); err != nil {
+			return err
+		}
+	}
+
+	if r.name == "cypress" && (qs.killMachine0 || qs.killerFile) {
+		// Cypress specs run in the browser and cannot touch Node's fs or signals
+		// directly; register hold/kill tasks only for these two fault scenarios.
+		const marker = "// ...your existing plugins and tasks"
+		const tasks = `on("task", {
+        hold() {
+          const m = process.env.BUNPO_KILL_MARKER;
+          if (!m) return null;
+          fs.writeFileSync(m, "started");
+          return new Promise((r) => setTimeout(() => r(null), 20000));
+        },
+        kill() {
+          process.kill(0, "SIGKILL");
+          return null;
+        },
+      });`
+		if !strings.Contains(g.cypressConfig, marker) {
+			return fmt.Errorf("cypress guide config missing %q placeholder", marker)
+		}
+
+		cfg := strings.Replace(g.cypressConfig, marker, tasks, 1)
+		if err := os.WriteFile(filepath.Join(dir, "cypress.config.js"), []byte(cfg), 0o644); err != nil {
 			return err
 		}
 	}
@@ -447,19 +491,14 @@ test("uses saved auth state", async () => {
 	return nil
 }
 
-func discoverFiles(dir, listCommand, path string) ([]string, error) {
-	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", listCommand)
-	cmd.Dir = dir
-	cmd.Env = mergeEnv(map[string]string{"PATH": path})
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("discovery failed: %v\n%s%s", err, stdout.String(), stderr.String())
+func discoverFiles(dir, listCommand string, renv execEnv) ([]string, error) {
+	code, stdout, stderr := renv.runShell(dir, listCommand, "", map[string]string{"PATH": renv.path})
+	if code != 0 {
+		return nil, fmt.Errorf("discovery failed (exit %d)\n%s%s", code, stdout, stderr)
 	}
 
 	var files []string
-	for line := range strings.Lines(stdout.String()) {
+	for line := range strings.Lines(stdout) {
 		p := strings.TrimSpace(line)
 		p = strings.TrimPrefix(p, "./")
 		if p != "" {

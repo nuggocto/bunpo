@@ -70,6 +70,56 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+// TestGoldenLines reads two-column timing reports ("--format lines") from the
+// real runners (testdata/generate.sh).
+func TestGoldenLines(t *testing.T) {
+	tests := []struct {
+		runner                   string
+		fast, slow, fails, skips string
+	}{
+		{"cypress", "cypress/e2e/fast.cy.js", "cypress/e2e/slow.cy.js", "cypress/e2e/sub/fails.cy.js", "cypress/e2e/sub/skips.cy.js"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.runner, func(t *testing.T) {
+			f, err := os.Open(filepath.Join("testdata", tc.runner, "bunpo-times.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+
+			got, err := junit.ReadLines(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// These hold whatever the timings of a regeneration.
+			if len(got.Files) != 4 {
+				t.Fatalf("files = %v; want the 4 sample files", got.Files)
+			}
+
+			want := map[string]bool{
+				tc.fast:  false,
+				tc.slow:  false,
+				tc.fails: true,
+				tc.skips: false,
+			}
+			for path, wantFailed := range want {
+				g, ok := got.Files[path]
+				if !ok || g.Cases != 1 || g.Failed != wantFailed {
+					t.Fatalf("%s = %+v, %t; want 1 entry, failed %t", path, g, ok, wantFailed)
+				}
+			}
+
+			if ms := got.Files[tc.slow].MS(); ms < 150 {
+				t.Fatalf("%s took %d ms; the sample sleeps 150 ms", tc.slow, ms)
+			}
+
+			compareGolden(t, filepath.Join("testdata", tc.runner, "expected.json"), got)
+		})
+	}
+}
+
 func compareGolden(t *testing.T, path string, got junit.Report) {
 	t.Helper()
 

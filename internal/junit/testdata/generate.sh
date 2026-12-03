@@ -2,7 +2,8 @@
 # Regenerates the golden JUnit reports from the real runners. Afterwards run
 # `go test ./internal/junit -update` and review the diff.
 # Pass runner names to regenerate a subset (default: all).
-# Needs python3, npm, gem and bun; installs only into the work directory.
+# Needs python3, npm, gem, bun, and (for container runners) docker; installs
+# only into the work directory.
 set -euo pipefail
 
 PYTEST=9.2.0
@@ -17,6 +18,7 @@ ERB=6.0.7
 BUN=1.4.5
 MINITEST=6.1.0
 MINITEST_REPORTERS=1.8.0
+CYPRESS_IMAGE=cypress/included:16.5.0
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -37,6 +39,23 @@ keep() {
 		-e 's/timestamp="[^"]*"/timestamp="2026-01-01T00:00:00"/g' \
 		"$work/$1/report.xml" >"$here/$1/report.xml"
 	echo "$1: $here/$1/report.xml"
+}
+
+keep_lines() {
+	test -s "$work/$1/bunpo-times.txt" || { echo "$1 wrote no report" >&2; exit 1; }
+	cp "$work/$1/bunpo-times.txt" "$here/$1/bunpo-times.txt"
+	echo "$1: $here/$1/bunpo-times.txt"
+}
+
+docker_run() {
+	local runner=$1 image=$2 script=$3
+	mkdir -p "$work/.home"
+	docker run --rm --init --entrypoint "" \
+		-u "$(id -u):$(id -g)" \
+		-e "HOME=$work/.home" \
+		-v "$work:$work" \
+		-w "$work/$runner" \
+		"$image" bash --noprofile --norc -eo pipefail -c "$script"
 }
 
 npm_install() {
@@ -70,6 +89,18 @@ want() {
 		fi
 	done
 	return 1
+}
+
+want_container() {
+	want "$1" || return 1
+	if ! command -v docker >/dev/null 2>&1; then
+		if [ "${#selected[@]}" -eq 0 ]; then
+			echo "$1: docker not found; skipping container runner" >&2
+			return 1
+		fi
+		echo "$1: docker is required for container runners" >&2
+		exit 1
+	fi
 }
 
 if want pytest; then
@@ -133,4 +164,11 @@ if want minitest; then
 		-- test/fast_test.rb test/slow_test.rb test/sub/fails_test.rb test/sub/skips_test.rb >/dev/null || true
 	mv junit/TEST-minitest.xml report.xml
 	keep minitest
+fi
+
+if want_container cypress; then
+	prepare cypress
+	docker_run cypress "$CYPRESS_IMAGE" \
+		'npx cypress run --browser chrome >/dev/null 2>&1 || true'
+	keep_lines cypress
 fi

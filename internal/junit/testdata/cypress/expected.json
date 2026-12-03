@@ -1,0 +1,1 @@
+{"cypress/e2e/fast.cy.js":{"ms":58,"cases":1,"skipped":0,"failed":false},"cypress/e2e/slow.cy.js":{"ms":193,"cases":1,"skipped":0,"failed":false},"cypress/e2e/sub/fails.cy.js":{"ms":0,"cases":1,"skipped":0,"failed":true},"cypress/e2e/sub/skips.cy.js":{"ms":33,"cases":1,"skipped":0,"failed":false}}

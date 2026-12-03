@@ -92,3 +92,39 @@ func TestFixturesDirCheck(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectRunnersDockerAvailability(t *testing.T) {
+	t.Run("default skips container runners without docker", func(t *testing.T) {
+		selected, skipped, err := selectRunners("", false)
+		if err != nil {
+			t.Fatalf("selectRunners(\"\", false): %v", err)
+		}
+
+		if len(skipped) == 0 {
+			t.Fatal("expected at least one skipped container runner when docker is missing")
+		}
+
+		for _, r := range selected {
+			if r.image != "" {
+				t.Fatalf("selected container runner %q without docker", r.name)
+			}
+		}
+	})
+
+	t.Run("explicit container runner fails without docker", func(t *testing.T) {
+		if _, _, err := selectRunners("cypress", false); err == nil {
+			t.Fatal("selectRunners(\"cypress\", false) succeeded; want error")
+		}
+	})
+
+	t.Run("explicit container runner succeeds with docker", func(t *testing.T) {
+		selected, skipped, err := selectRunners("cypress", true)
+		if err != nil {
+			t.Fatalf("selectRunners(\"cypress\", true): %v", err)
+		}
+
+		if len(selected) != 1 || selected[0].name != "cypress" || len(skipped) != 0 {
+			t.Fatalf("got selected=%v skipped=%v; want [cypress], []", selected, skipped)
+		}
+	})
+}

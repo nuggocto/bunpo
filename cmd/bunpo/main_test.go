@@ -250,6 +250,7 @@ func TestPlanThenSplitFromPlan(t *testing.T) {
 func TestRecordRealReports(t *testing.T) {
 	tests := []struct {
 		runner string
+		file   string // defaults to report.xml
 		flags  []string
 		files  []string
 		fast   string
@@ -304,6 +305,15 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "test/fast_test.rb",
 			fails:  "test/sub/fails_test.rb",
 		},
+
+		{
+			runner: "cypress",
+			file:   "bunpo-times.txt",
+			flags:  []string{"--format", "lines"},
+			files:  []string{"cypress/e2e/fast.cy.js", "cypress/e2e/slow.cy.js", "cypress/e2e/sub/fails.cy.js", "cypress/e2e/sub/skips.cy.js"},
+			fast:   "cypress/e2e/fast.cy.js",
+			fails:  "cypress/e2e/sub/fails.cy.js",
+		},
 	}
 
 	for _, tc := range tests {
@@ -311,7 +321,11 @@ func TestRecordRealReports(t *testing.T) {
 			dir := t.TempDir()
 			writeManifest(t, dir, manifest.Manifest{Index: 0, Machines: 1, Digest: digestA, Tests: tc.files})
 
-			report := filepath.Join("..", "..", "internal", "junit", "testdata", tc.runner, "report.xml")
+			reportFile := tc.file
+			if reportFile == "" {
+				reportFile = "report.xml"
+			}
+			report := filepath.Join("..", "..", "internal", "junit", "testdata", tc.runner, reportFile)
 			args := slices.Concat([]string{"record", "--dir", dir, "--index", "0"}, tc.flags, []string{report})
 			mustBunpo(t, "", args...)
 

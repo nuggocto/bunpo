@@ -1,0 +1,4 @@
+cypress/e2e/fast.cy.js 58
+cypress/e2e/slow.cy.js 193
+cypress/e2e/sub/fails.cy.js -
+cypress/e2e/sub/skips.cy.js 33

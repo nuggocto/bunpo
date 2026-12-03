@@ -28,6 +28,7 @@ workflow:
 - [Playwright](docs/guides/playwright.md)
 - [bun test](docs/guides/bun.md)
 - [Minitest](docs/guides/minitest.md)
+- [Cypress](docs/guides/cypress.md)
 
 In GitHub Actions, one step installs Bunpō:
 

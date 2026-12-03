@@ -575,6 +575,7 @@ where to look. Bunpō never guesses a file from a class name on its own.
 | Playwright | junit reporter; paths relative to `testDir` | each path as a case-sensitive anchored, escaped expression, `/^\/abs\/path$/` | `--file-from classname --path-prefix <testDir>` |
 | bun test | `--reporter=junit --reporter-outfile=junit.xml` (writes repo-relative `file`) | `./`-prefixed file arguments (`./path`) | none |
 | Minitest | `minitest-reporters` `JUnitReporter.new("junit", true, single_file: true)` (writes repo-relative `file` from `source_location`) | `ruby` `require File.expand_path(f)` for each path | none |
+| Cypress | `after:spec` / `after:run` hooks in `cypress.config.js` writing `bunpo-times.txt` | escaped `specPattern` read from `BUNPO_TESTS_FILE` | `--format lines` |
 
 Vitest's guide uses an inline reporter and `--format lines` instead of JUnit
 because Vitest's JUnit report counts only test bodies and leaves out
@@ -1049,7 +1050,7 @@ Run larger sweeps with `BUNPO_SIM_COUNT=5000 go test -count=1 -run '^TestSim$' .
 [docs/queue-protocol.md](queue-protocol.md) specify the design and wire
 protocol.
 
-Golden tests read the real pytest, Jest, Vitest, Playwright, RSpec, `bun test`, and Minitest reports.
+Golden tests read the real pytest, Jest, Vitest, Playwright, RSpec, `bun test`, Minitest, and Cypress reports (JUnit XML via `TestGolden`, two-column `bunpo-times.txt` via `TestGoldenLines`).
 They check the reviewed totals exactly, and also facts that survive
 regeneration: four files, the failing one marked failed, the slow one at
 least 150 ms. The command tests run `record` on the same reports and check
