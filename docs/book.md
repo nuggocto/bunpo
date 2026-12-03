@@ -549,6 +549,11 @@ sorted by median descending then path ascending) between `bunpo summary`
   line (top 3 files) and `--queue --status` prints one `flaky (passed on
   retry):` line (up to 5 files plus `and N more`) when any exist, keeping raw
   Markdown tables out of terminal logs.
+- **Merge lists only files the run saw.** A renamed or deleted file keeps its
+  samples in `timings.json` until it goes unseen for 30 merges. The merge
+  summaries skip it from the first run that leaves it out, so the slowest
+  list describes the suite that just ran. `bunpo summary` still shows the
+  whole file.
 - **GFM table escaping.** File paths inside Markdown table cells escape `|` as
   `\|` (GFM splits columns before parsing inline code spans) and use a backtick
   fence longer than any contiguous backtick run in the path, with single-space

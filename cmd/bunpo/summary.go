@@ -157,6 +157,21 @@ func buildTimingSummary(f timing.File, top int) timingSummaryData {
 	}
 }
 
+// seenInLastMerge keeps only the tests the latest merge saw. A renamed or
+// deleted file keeps its old samples until it is pruned, and would otherwise
+// head the slowest list of runs that never ran it.
+func seenInLastMerge(f timing.File) timing.File {
+	tests := make(map[string]timing.Entry, len(f.Tests))
+	for id, e := range f.Tests {
+		if e.LastSeen == f.Run {
+			tests[id] = e
+		}
+	}
+
+	f.Tests = tests
+	return f
+}
+
 func buildQueueSummary(res queuerunner.StatusResult, top int) queueSummaryData {
 	st := res.Status
 	out := queueSummaryData{

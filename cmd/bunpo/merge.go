@@ -102,13 +102,14 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, getenv func
 	}
 
 	seen, timed, dropped := printMergeSummary(con, base, merged, runID, reports)
-	if line := stderrSlowestLine(merged); line != "" {
+	current := seenInLastMerge(merged)
+	if line := stderrSlowestLine(current); line != "" {
 		con.info("%s", line)
 	}
 
 	// GITHUB_STEP_SUMMARY is purely an output sink; merge still never reads CI
 	// index, total, or run-ID environment variables.
-	writeStepSummary(getenv, renderMergeStepSummary(merged, runID, len(reports), seen, timed, dropped), con)
+	writeStepSummary(getenv, renderMergeStepSummary(current, runID, len(reports), seen, timed, dropped), con)
 	return nil
 }
 

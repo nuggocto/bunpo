@@ -61,7 +61,7 @@ bunpo record --index 0 junit.xml
 
 Folds every machine's `report-<index>.json` in `--dir` into `timings.json` (keeping up to 5 timed samples per file, pruning files unseen for 30 merges, and recording the last 30 non-empty merged run IDs), then removes the consumed report files. Fails with exit `1` if reports came from different runs, if any machine's report is missing, or if two reports overlap.
 
-After merging, `merge` prints one compact `slowest:` line on standard error (top 3 timed files) and, when `GITHUB_STEP_SUMMARY` is set, appends a Markdown summary with the top 10 slowest files from `timings.json` (skipping with a warning if the summary exceeds 64 KiB or cannot be written; a summary error never changes the exit code).
+After merging, `merge` prints one compact `slowest:` line on standard error (top 3 timed files) and, when `GITHUB_STEP_SUMMARY` is set, appends a Markdown summary with the top 10 slowest files from `timings.json` (skipping with a warning if the summary exceeds 64 KiB or cannot be written; a summary error never changes the exit code). Both list only files that this merge's reports included, so a renamed or deleted file drops out at once instead of when it is pruned.
 
 If every present report carries the same non-empty run ID and that ID is already in `timings.json`'s `merged_runs` list (for example after an interrupted merge or a re-run final job), `merge` leaves `timings.json` unchanged, removes the present reports, prints an info line on standard error, appends a single already-merged line to `GITHUB_STEP_SUMMARY` if set, and exits `0`. An empty run ID (typical local use) is never recorded or deduplicated.
 

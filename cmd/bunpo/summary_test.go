@@ -155,6 +155,9 @@ func TestMergeStepSummaryAndStderr(t *testing.T) {
 			Tests: map[string]timing.Entry{
 				"tests/slow.py": {Samples: []int64{40000}, LastSeen: 1},
 				"tests/mid.py":  {Samples: []int64{12000}, LastSeen: 1},
+				// Renamed away: this run does not report it, so it must not
+				// be listed as slow even though its old samples remain.
+				"tests/renamed.py": {Samples: []int64{90000}, LastSeen: 1},
 			},
 		})
 
