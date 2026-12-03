@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/nuggocto/bunpo/internal/manifest"
 	"github.com/nuggocto/bunpo/internal/queue"
@@ -318,9 +318,14 @@ func TestQueueStatusStepSummaryAndFlaky(t *testing.T) {
 	t.Run("real queue server: error then passed is flaky; expired then passed is not", func(t *testing.T) {
 		lim := queue.DefaultLimits()
 		lim.MinLeaseTTLMS = 50
+		// A fake clock makes lease expiry deterministic: the test advances it
+		// instead of sleeping, so slow CI machines cannot expire a lease early.
+		var nowMS atomic.Int64
+		nowMS.Store(1_000_000)
 		h, err := queueapi.NewHandler(queueapi.HandlerConfig{
 			WriteToken: e2eWriteTok,
 			ReadToken:  e2eReadTok,
+			Clock:      nowMS.Load,
 			Limits:     lim,
 		})
 		if err != nil {
@@ -357,8 +362,8 @@ func TestQueueStatusStepSummaryAndFlaky(t *testing.T) {
 		}
 
 		expiredOnce := false
-		for range 20 {
-			lease, err := wc.Lease(ctx, "b-flaky-1", queue.LeaseCommand{RunnerID: "r0", RequestID: fmt.Sprintf("req-%d", time.Now().UnixNano())})
+		for i := range 20 {
+			lease, err := wc.Lease(ctx, "b-flaky-1", queue.LeaseCommand{RunnerID: "r0", RequestID: fmt.Sprintf("req-%d", i)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -366,14 +371,14 @@ func TestQueueStatusStepSummaryAndFlaky(t *testing.T) {
 				break
 			}
 			if lease.Status == queue.LeaseWait {
-				time.Sleep(80 * time.Millisecond)
+				nowMS.Add(80)
 				continue
 			}
 
 			att := lease.Attempts[0]
 			if att.Test == "tests/expired_only.py" && !expiredOnce {
 				expiredOnce = true
-				time.Sleep(90 * time.Millisecond)
+				nowMS.Add(90)
 				continue
 			}
 
