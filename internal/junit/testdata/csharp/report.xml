@@ -1,0 +1,37 @@
+<testsuites>
+  <testsuite name="Sample.Tests.dll" tests="7" skipped="1" failures="1" errors="0" time="0.16408099999999998" timestamp="2026-01-01T00:00:00" hostname="" id="0" package="Sample.Tests.dll">
+    <properties />
+    <testcase classname="Sample.Sub.SkipsTests" name="IsSkipped" time="0.0010000">
+      <skipped />
+    </testcase>
+    <testcase classname="Sample.FastTests" name="Upcases(input: &quot;hi&quot;, expected: &quot;HI&quot;)" time="0.0025142" />
+    <testcase classname="Sample.Sub.SkipsTests" name="Passes" time="0.0024900" />
+    <testcase classname="Sample.FastTests" name="Adds" time="0.0006116" />
+    <testcase classname="Sample.Sub.FailsTests" name="Fails" time="0.0059199">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 2&#xA;Actual:   1">at Sample.Sub.FailsTests.Fails() in /tmp/bunpo-fixtures/csharp/Tests/Sub/FailsTests.cs:line 16
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</failure>
+    </testcase>
+    <testcase classname="Sample.Sub.FailsTests" name="Passes" time="0.0000909" />
+    <testcase classname="Sample.SlowTests" name="Waits" time="0.1514544" />
+    <system-out>
+Test Framework Informational Messages:
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.03]   Discovering: Sample.Tests
+[xUnit.net 00:00:00.06]   Discovered:  Sample.Tests
+[xUnit.net 00:00:00.07]   Starting:    Sample.Tests
+[xUnit.net 00:00:00.09]       skipped on purpose
+[xUnit.net 00:00:00.10]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.10]       Expected: 2
+[xUnit.net 00:00:00.10]       Actual:   1
+[xUnit.net 00:00:00.10]       Stack Trace:
+[xUnit.net 00:00:00.10]         /tmp/bunpo-fixtures/csharp/Tests/Sub/FailsTests.cs(16,0): at Sample.Sub.FailsTests.Fails()
+[xUnit.net 00:00:00.10]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.10]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.24]   Finished:    Sample.Tests
+</system-out>
+    <system-err>Warning - [xUnit.net 00:00:00.09]     Sample.Sub.SkipsTests.IsSkipped [SKIP]
+Error - [xUnit.net 00:00:00.10]     Sample.Sub.FailsTests.Fails [FAIL]
+</system-err>
+  </testsuite>
+</testsuites>

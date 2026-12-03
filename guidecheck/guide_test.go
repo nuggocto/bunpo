@@ -31,6 +31,15 @@ func TestGuidesParseAndShellSyntax(t *testing.T) {
 				{"queue status", g.queueStatusScript},
 				{"queue merge", g.queueMergeScript},
 			}
+			for _, h := range g.helpers {
+				if strings.TrimSpace(h.body) == "" {
+					t.Fatalf("%s guide helper %s is empty", r.name, h.path)
+				}
+
+				if h.lang == "bash" || h.lang == "sh" {
+					scripts = append(scripts, struct{ name, body string }{h.path, h.body})
+				}
+			}
 			for _, sc := range scripts {
 				if strings.TrimSpace(sc.body) == "" {
 					t.Fatalf("%s guide missing %s script", r.name, sc.name)

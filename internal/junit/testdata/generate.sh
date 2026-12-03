@@ -23,6 +23,7 @@ PHP_IMAGE=php:8.4.28-cli-trixie
 PHPUNIT=12.5.45
 PHPUNIT_SHA256=2223380a477aef6b2ad4dc87d587710bbb608d53f027f2b0210e35cf246c6e72
 MAVEN_IMAGE=maven:3.9.16-eclipse-temurin-21-noble
+DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.404-noble
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -217,4 +218,14 @@ if want_container java; then
 	sed '/<properties>/,/<\/properties>/d' "$work/java/report.xml" > "$work/java/report.clean.xml"
 	mv "$work/java/report.clean.xml" "$work/java/report.xml"
 	keep java
+fi
+
+if want_container csharp; then
+	prepare csharp
+	mkdir -p "$work/.nuget"
+	docker_run csharp "$DOTNET_IMAGE" \
+		"DOTNET_CLI_HOME=\"$work/.home\" NUGET_PACKAGES=\"$work/.nuget\" \
+		DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+		dotnet test --logger \"junit;LogFilePath=$work/csharp/report.xml\" >/dev/null 2>&1 || true"
+	keep csharp
 fi

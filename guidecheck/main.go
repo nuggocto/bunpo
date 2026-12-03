@@ -191,6 +191,21 @@ var runners = []runner{
 			"src/test/java/com/example/FastTestExtra.java":  javaTest("com.example", "FastTestExtra"),
 		},
 	},
+
+	{
+		name: "csharp", image: "mcr.microsoft.com/dotnet/sdk:10.0.404-noble",
+		testDir: "Tests", failing: "Tests/Sub/FailsTests.cs", reportFile: "junit.xml",
+		holdPath: "Tests/A00HoldTests.cs",
+		holdBody: "using Xunit;\nnamespace Sample;\npublic class A00HoldTests {\n    [Fact]\n    public void Hold() {\n        var m = Environment.GetEnvironmentVariable(\"BUNPO_KILL_MARKER\");\n        if (!string.IsNullOrEmpty(m)) {\n            File.WriteAllText(m, \"started\");\n            Thread.Sleep(20000);\n        }\n        Assert.True(true);\n    }\n}\n",
+		killPath: "Tests/ZzKillTests.cs",
+		killBody: "using System.Diagnostics;\nusing Xunit;\nnamespace Sample;\npublic class ZzKillTests {\n    [Fact]\n    public void Kill() {\n        Process.Start(\"sh\", \"-c \\\"kill -9 0\\\"\")!.WaitForExit();\n    }\n}\n",
+		pathToID: csharpPathToClass,
+		decoys: map[string]string{
+			"Tests/Other/FastTests.cs": csharpTest("Other.Sample", "FastTests"),
+			"Tests/FastTestsExtra.cs":  csharpTest("Sample", "FastTestsExtra"),
+			"Tests/OuterTests.cs":      "using Xunit;\nnamespace Sample;\npublic class OuterTests {\n    [Fact] public void Outer() => Assert.True(true);\n    public class Nested {\n        [Fact] public void Inner() => Assert.True(true);\n    }\n}\n",
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -278,6 +293,24 @@ func javaTest(pkg, className string) string {
 	return "package " + pkg + ";\nimport org.junit.jupiter.api.Test;\nclass " + className + " {\n  @Test void decoy() {}\n}\n"
 }
 
+func csharpPathToClass(path string) string {
+	s := strings.TrimPrefix(path, "Tests/")
+	s = strings.TrimSuffix(s, ".cs")
+	return "Sample." + strings.ReplaceAll(s, "/", ".")
+}
+
+func csharpTest(ns, className string) string {
+	return "using Xunit;\nnamespace " + ns + ";\npublic class " + className + " {\n    [Fact] public void Decoy() => Assert.True(true);\n}\n"
+}
+
+// helperScript is a named helper file extracted from a guide's
+// "Save this helper as `<path>`:" fenced code block.
+type helperScript struct {
+	path string
+	lang string
+	body string
+}
+
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
 type guide struct {
 	machineScript      string
@@ -285,6 +318,7 @@ type guide struct {
 	listCommand        string
 	vitestConfig       string
 	cypressConfig      string
+	helpers            []helperScript
 	queueBatchScript   string
 	queueMachineScript string
 	queueStatusScript  string
@@ -662,6 +696,22 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 		}
 	}
 
+	for _, h := range g.helpers {
+		dst := filepath.Join(dir, filepath.FromSlash(h.path))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+
+		mode := os.FileMode(0o644)
+		if h.lang == "bash" || h.lang == "sh" {
+			mode = 0o755
+		}
+
+		if err := os.WriteFile(dst, []byte(h.body), mode); err != nil {
+			return err
+		}
+	}
+
 	if r.name == "phpunit" {
 		phar := filepath.Join(fixtures, ".phpunit", "phpunit-12.5.45.phar")
 		if _, err := os.Stat(phar); err != nil {
@@ -682,6 +732,13 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 		m2 := filepath.Join(fixtures, ".m2")
 		if _, err := os.Stat(m2); err != nil {
 			return fmt.Errorf("maven repository missing (%s): run internal/junit/testdata/generate.sh java", m2)
+		}
+	}
+
+	if r.name == "csharp" {
+		nuget := filepath.Join(fixtures, ".nuget")
+		if _, err := os.Stat(nuget); err != nil {
+			return fmt.Errorf("nuget cache missing (%s): run internal/junit/testdata/generate.sh csharp", nuget)
 		}
 	}
 
@@ -708,6 +765,7 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 var (
 	yamlBlock        = regexp.MustCompile("(?s)```yaml\n(.*?)```")
 	bashBlock        = regexp.MustCompile("(?s)```bash\n(.*?)```")
+	helperBlock      = regexp.MustCompile("(?s)Save this helper as `([^`]+)`:\n\n```([a-zA-Z0-9_-]+)\n(.*?)```")
 	tsBlock          = regexp.MustCompile("(?s)```ts\n(.*?)```")
 	jsBlock          = regexp.MustCompile("(?s)```js\n(.*?)```")
 	machineStep      = regexp.MustCompile(`(?s)- name: Run this machine's tests\n        env:\n(.*?)        run: \|\n(.*?)\n      - `)
@@ -760,6 +818,23 @@ func readGuide(path string) (guide, error) {
 
 	if js := jsBlock.FindSubmatch(data); js != nil {
 		g.cypressConfig = strings.Replace(string(js[1]), "    // ...your existing options\n", "", 1)
+	}
+
+	for _, m := range helperBlock.FindAllSubmatch(data, -1) {
+		name := string(m[1])
+		if name == "run-batch.sh" {
+			continue
+		}
+
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return guide{}, fmt.Errorf("%s: helper path %q must be relative to the repository root", path, name)
+		}
+
+		g.helpers = append(g.helpers, helperScript{
+			path: name,
+			lang: string(m[2]),
+			body: string(m[3]),
+		})
 	}
 
 	lq := liveQueueSection.FindSubmatch(data)
@@ -949,6 +1024,16 @@ func (e execEnv) dockerCmd(dir, homeDir, name string, displayNum int, script, st
 		if err := os.WriteFile(settings, []byte(body), 0o644); err == nil {
 			args = append(args, "-e", "MAVEN_ARGS=-s "+settings)
 		}
+	}
+
+	if strings.HasPrefix(e.image, "mcr.microsoft.com/dotnet/") {
+		args = append(args,
+			"-e", "DOTNET_CLI_HOME="+homeDir,
+			"-e", "NUGET_PACKAGES="+filepath.Join(e.fixtures, ".nuget"),
+			"-e", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
+			"-e", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+			"-e", "DOTNET_NOLOGO=1",
+		)
 	}
 
 	for _, k := range slices.Sorted(maps.Keys(env)) {

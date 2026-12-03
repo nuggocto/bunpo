@@ -1,0 +1,1 @@
+{"Sample.FastTests":{"ms":3,"cases":2,"skipped":0,"failed":false},"Sample.SlowTests":{"ms":151,"cases":1,"skipped":0,"failed":false},"Sample.Sub.FailsTests":{"ms":6,"cases":2,"skipped":0,"failed":true},"Sample.Sub.SkipsTests":{"ms":3,"cases":2,"skipped":1,"failed":false}}
