@@ -107,6 +107,19 @@ var runners = []runner{
 			"tests/a.spec.js":                 jsTest(`const { test } = require("@playwright/test");`),
 		},
 	},
+
+	{
+		name: "bun", testDir: "tests", failing: "tests/sub/fails.test.js", reportFile: "junit.xml",
+		holdPath: "tests/00_hold.test.js",
+		holdBody: jsHold(`import { test } from "bun:test";`),
+		killPath: "tests/zz_kill.test.js",
+		killBody: jsKill(`import { test } from "bun:test";`),
+		decoys: map[string]string{
+			"other/tests/fast.test.js": jsTest(`import { test } from "bun:test";`),
+			"tests/[ab].test.js":       jsTest(`import { test } from "bun:test";`),
+			"tests/a.test.js":          jsTest(`import { test } from "bun:test";`),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -202,10 +215,17 @@ func run() int {
 	server := flag.String("server", "", "path to bunpo-server binary (built automatically if empty)")
 	fixtures := flag.String("fixtures", "/tmp/bunpo-fixtures", "where generate.sh installed the runners")
 	mode := flag.String("mode", "all", `which sections to check: "all", "static", or "queue"`)
+	runnerFilter := flag.String("runners", "", "comma-separated runner names to check (default: all)")
 	flag.Parse()
 
 	if *mode != "all" && *mode != "static" && *mode != "queue" {
 		fmt.Fprintf(os.Stderr, "guidecheck: invalid -mode %q: want all, static, or queue\n", *mode)
+		return 1
+	}
+
+	selected, err := selectRunners(*runnerFilter)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "guidecheck:", err)
 		return 1
 	}
 
@@ -227,8 +247,8 @@ func run() int {
 		return 1
 	}
 
-	guides := make([]guide, len(runners))
-	for i, r := range runners {
+	guides := make([]guide, len(selected))
+	for i, r := range selected {
 		g, err := readGuide(filepath.Join("docs", "guides", r.name+".md"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "guidecheck:", err)
@@ -242,7 +262,7 @@ func run() int {
 	if *mode == "all" || *mode == "static" {
 		t0 := time.Now()
 
-		for i, r := range runners {
+		for i, r := range selected {
 			for _, s := range scenarios {
 				if s.decoys && r.decoys == nil {
 					continue
@@ -289,11 +309,11 @@ func run() int {
 			runner, scenario, result string
 			failed                   bool
 		}
-		results := make([][]row, len(runners))
+		results := make([][]row, len(selected))
 		var wg sync.WaitGroup
 		// Run each runner's queue scenarios in its own goroutine so the 10 s
-		// killed-machine lease expiries overlap across all five runners.
-		for i, r := range runners {
+		// killed-machine lease expiries overlap across runners.
+		for i, r := range selected {
 			wg.Add(1)
 
 			go func(idx int, r runner, g guide) {
@@ -343,6 +363,42 @@ func run() int {
 	}
 
 	return 0
+}
+
+func selectRunners(filter string) ([]runner, error) {
+	if strings.TrimSpace(filter) == "" {
+		return runners, nil
+	}
+
+	byName := make(map[string]runner, len(runners))
+	for _, r := range runners {
+		byName[r.name] = r
+	}
+
+	var out []runner
+	seen := make(map[string]bool)
+	for raw := range strings.SplitSeq(filter, ",") {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+
+		r, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown runner %q", name)
+		}
+
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, r)
+		}
+	}
+
+	if len(out) == 0 {
+		return nil, errors.New("-runners must name at least one runner")
+	}
+
+	return out, nil
 }
 
 // check runs one static scenario and returns what went wrong, if anything.

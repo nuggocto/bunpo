@@ -573,14 +573,17 @@ where to look. Bunpō never guesses a file from a class name on its own.
 | Vitest | inline reporter writing full file cost (environment, imports, setup, and tests) | `include` read from `BUNPO_TESTS_FILE` | `--format lines` |
 | RSpec | `rspec_junit_formatter`, which writes the file by default | file arguments | none |
 | Playwright | junit reporter; paths relative to `testDir` | each path as a case-sensitive anchored, escaped expression, `/^\/abs\/path$/` | `--file-from classname --path-prefix <testDir>` |
+| bun test | `--reporter=junit --reporter-outfile=junit.xml` (writes repo-relative `file`) | `./`-prefixed file arguments (`./path`) | none |
 
 Vitest's guide uses an inline reporter and `--format lines` instead of JUnit
 because Vitest's JUnit report counts only test bodies and leaves out
 environment startup, module imports, and setup files, which are often most of
 the wall time.
 
-Jest, Vitest and Playwright read plain file arguments as patterns, so
-`tests/a.test.js` also runs `other/tests/a.test.js`. Jest's `--runTestsByPath`
+Jest, Vitest, Playwright, and `bun test` treat bare relative file arguments as
+patterns or substring filters, so `tests/a.test.js` also runs
+`other/tests/a.test.js`. Prefixing `./` makes `bun test` match the exact file
+(even with glob characters like `[ab]`). Jest's `--runTestsByPath`
 is no way out: it expands glob characters, so `tests/[ab].test.js` runs
 `tests/a.test.js`. Vitest's `include` takes globs too, so the guide escapes each path and reads
 the list from `BUNPO_TESTS_FILE` rather than packing every path into one
@@ -1045,7 +1048,7 @@ Run larger sweeps with `BUNPO_SIM_COUNT=5000 go test -count=1 -run '^TestSim$' .
 [docs/queue-protocol.md](queue-protocol.md) specify the design and wire
 protocol.
 
-Golden tests read the real pytest, Jest, Vitest, Playwright and RSpec reports.
+Golden tests read the real pytest, Jest, Vitest, Playwright, RSpec, and `bun test` reports.
 They check the reviewed totals exactly, and also facts that survive
 regeneration: four files, the failing one marked failed, the slow one at
 least 150 ms. The command tests run `record` on the same reports and check

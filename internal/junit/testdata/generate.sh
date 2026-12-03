@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regenerates the golden JUnit reports from the real runners. Afterwards run
 # `go test ./internal/junit -update` and review the diff.
-# Needs python3, npm and gem; installs only into the work directory.
+# Pass runner names to regenerate a subset (default: all).
+# Needs python3, npm, gem and bun; installs only into the work directory.
 set -euo pipefail
 
 PYTEST=9.2.0
@@ -13,6 +14,7 @@ RSPEC=3.13.2
 RSPEC_JUNIT=0.8.0
 # RSpec needs erb, which some Ruby packages leave out.
 ERB=6.0.7
+BUN=1.4.5
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -54,32 +56,67 @@ if (( (8#$mode & 8#022) != 0 )); then
 	exit 1
 fi
 
-prepare pytest
-python3 -m venv "$work/.venv"
-"$work/.venv/bin/pip" install --quiet "pytest==$PYTEST"
-"$work/.venv/bin/pytest" tests -o junit_family=xunit1 --junitxml=report.xml >/dev/null || true
-keep pytest
+selected=("$@")
+want() {
+	if [ "${#selected[@]}" -eq 0 ]; then
+		return 0
+	fi
+	local name
+	for name in "${selected[@]}"; do
+		if [ "$name" = "$1" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
 
-prepare jest
-npm_install "jest@$JEST" "jest-junit@$JEST_JUNIT"
-JEST_JUNIT_OUTPUT_NAME=report.xml JEST_JUNIT_ADD_FILE_ATTRIBUTE=true \
-	npx jest --ci --reporters=default --reporters=jest-junit >/dev/null 2>&1 || true
-keep jest
+if want pytest; then
+	prepare pytest
+	python3 -m venv "$work/.venv"
+	"$work/.venv/bin/pip" install --quiet "pytest==$PYTEST"
+	"$work/.venv/bin/pytest" tests -o junit_family=xunit1 --junitxml=report.xml >/dev/null || true
+	keep pytest
+fi
 
-prepare vitest
-npm_install "vitest@$VITEST"
-npx vitest run >/dev/null 2>&1 || true
-keep vitest
+if want jest; then
+	prepare jest
+	npm_install "jest@$JEST" "jest-junit@$JEST_JUNIT"
+	JEST_JUNIT_OUTPUT_NAME=report.xml JEST_JUNIT_ADD_FILE_ATTRIBUTE=true \
+		npx jest --ci --reporters=default --reporters=jest-junit >/dev/null 2>&1 || true
+	keep jest
+fi
 
-prepare playwright
-npm_install "@playwright/test@$PLAYWRIGHT"
-npx playwright test >/dev/null 2>&1 || true
-keep playwright
+if want vitest; then
+	prepare vitest
+	npm_install "vitest@$VITEST"
+	npx vitest run >/dev/null 2>&1 || true
+	keep vitest
+fi
 
-prepare rspec
-gems="$work/.gems"
-gem install --install-dir "$gems" --no-document --silent \
-	"erb:$ERB" "rspec:$RSPEC" "rspec_junit_formatter:$RSPEC_JUNIT"
-GEM_HOME="$gems" GEM_PATH="$gems:$(gem env gempath)" "$gems/bin/rspec" \
-	--require rspec_junit_formatter --format RspecJunitFormatter --out report.xml >/dev/null || true
-keep rspec
+if want playwright; then
+	prepare playwright
+	npm_install "@playwright/test@$PLAYWRIGHT"
+	npx playwright test >/dev/null 2>&1 || true
+	keep playwright
+fi
+
+if want rspec; then
+	prepare rspec
+	gems="$work/.gems"
+	gem install --install-dir "$gems" --no-document --silent \
+		"erb:$ERB" "rspec:$RSPEC" "rspec_junit_formatter:$RSPEC_JUNIT"
+	GEM_HOME="$gems" GEM_PATH="$gems:$(gem env gempath)" "$gems/bin/rspec" \
+		--require rspec_junit_formatter --format RspecJunitFormatter --out report.xml >/dev/null || true
+	keep rspec
+fi
+
+if want bun; then
+	got_bun=$(bun --version)
+	if [ "$got_bun" != "$BUN" ]; then
+		echo "bun: found version $got_bun, want $BUN" >&2
+		exit 1
+	fi
+	prepare bun
+	bun test --reporter=junit --reporter-outfile=report.xml >/dev/null 2>&1 || true
+	keep bun
+fi

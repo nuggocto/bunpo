@@ -1,0 +1,1 @@
+{"tests/fast.test.js":{"ms":0,"cases":2,"skipped":0,"failed":false},"tests/slow.test.js":{"ms":151,"cases":1,"skipped":0,"failed":false},"tests/sub/fails.test.js":{"ms":0,"cases":2,"skipped":0,"failed":true},"tests/sub/skips.test.js":{"ms":0,"cases":2,"skipped":1,"failed":false}}

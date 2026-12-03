@@ -26,6 +26,7 @@ workflow:
 - [Vitest](docs/guides/vitest.md)
 - [RSpec](docs/guides/rspec.md)
 - [Playwright](docs/guides/playwright.md)
+- [bun test](docs/guides/bun.md)
 
 In GitHub Actions, one step installs Bunpō:
 

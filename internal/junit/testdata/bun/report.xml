@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="7" assertions="5" failures="1" skipped="1" time="0.156488277">
+  <testsuite name="tests/slow.test.js" file="tests/slow.test.js" tests="1" assertions="0" failures="0" skipped="0" time="0.151404909" hostname="">
+    <testcase name="waits" classname="" time="0.150583" file="tests/slow.test.js" line="3" assertions="0" />
+  </testsuite>
+  <testsuite name="tests/fast.test.js" file="tests/fast.test.js" tests="2" assertions="2" failures="0" skipped="0" time="0.001195539" hostname="">
+    <testcase name="one" classname="" time="0.000065" file="tests/fast.test.js" line="3" assertions="1" />
+    <testcase name="two" classname="" time="0.000043" file="tests/fast.test.js" line="7" assertions="1" />
+  </testsuite>
+  <testsuite name="tests/sub/skips.test.js" file="tests/sub/skips.test.js" tests="2" assertions="1" failures="0" skipped="1" time="0.000470605" hostname="">
+    <testcase name="passes" classname="" time="0.00003" file="tests/sub/skips.test.js" line="3" assertions="1" />
+    <testcase name="skipped" classname="" time="0" file="tests/sub/skips.test.js" line="7" assertions="0">
+      <skipped />
+    </testcase>
+  </testsuite>
+  <testsuite name="tests/sub/fails.test.js" file="tests/sub/fails.test.js" tests="2" assertions="2" failures="1" skipped="0" time="0.000682412" hostname="">
+    <testcase name="passes" classname="" time="0.000068" file="tests/sub/fails.test.js" line="3" assertions="1" />
+    <testcase name="fails" classname="" time="0.000288" file="tests/sub/fails.test.js" line="7" assertions="1">
+      <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;&#10;      at tests/sub/fails.test.js:8:13&#10;</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
