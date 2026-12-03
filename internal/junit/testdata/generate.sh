@@ -24,6 +24,7 @@ PHPUNIT=12.5.45
 PHPUNIT_SHA256=2223380a477aef6b2ad4dc87d587710bbb608d53f027f2b0210e35cf246c6e72
 MAVEN_IMAGE=maven:3.9.16-eclipse-temurin-21-noble
 DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.404-noble
+DART_IMAGE=dart:3.14.2-sdk
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -228,4 +229,14 @@ if want_container csharp; then
 		DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 \
 		dotnet test --logger \"junit;LogFilePath=$work/csharp/report.xml\" >/dev/null 2>&1 || true"
 	keep csharp
+fi
+
+if want_container dart; then
+	prepare dart
+	mkdir -p "$work/.pub-cache"
+	docker_run dart "$DART_IMAGE" \
+		"PUB_CACHE=\"$work/.pub-cache\" dart pub get >/dev/null
+		PUB_CACHE=\"$work/.pub-cache\" dart test --file-reporter=json:dart-report.json -- test/fast_test.dart test/slow_test.dart test/sub/fails_test.dart test/sub/skips_test.dart >/dev/null 2>&1 || true
+		dart tool/bunpo_times.dart dart-report.json bunpo-times.txt"
+	keep_lines dart
 fi

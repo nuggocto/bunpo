@@ -337,6 +337,15 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "Sample.FastTests",
 			fails:  "Sample.Sub.FailsTests",
 		},
+
+		{
+			runner: "dart",
+			file:   "bunpo-times.txt",
+			flags:  []string{"--format", "lines"},
+			files:  []string{"test/fast_test.dart", "test/slow_test.dart", "test/sub/fails_test.dart", "test/sub/skips_test.dart"},
+			fast:   "test/fast_test.dart",
+			fails:  "test/sub/fails_test.dart",
+		},
 	}
 
 	for _, tc := range tests {

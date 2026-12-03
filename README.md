@@ -32,6 +32,7 @@ workflow:
 - [PHPUnit](docs/guides/phpunit.md)
 - [Java and Kotlin](docs/guides/java.md)
 - [C#](docs/guides/csharp.md)
+- [Flutter and Dart](docs/guides/dart.md)
 
 In GitHub Actions, one step installs Bunpō:
 

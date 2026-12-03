@@ -1,0 +1,1 @@
+{"test/fast_test.dart":{"ms":9,"cases":1,"skipped":0,"failed":false},"test/slow_test.dart":{"ms":162,"cases":1,"skipped":0,"failed":false},"test/sub/fails_test.dart":{"ms":0,"cases":1,"skipped":0,"failed":true},"test/sub/skips_test.dart":{"ms":6,"cases":1,"skipped":0,"failed":false}}

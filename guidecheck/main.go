@@ -206,6 +206,20 @@ var runners = []runner{
 			"Tests/OuterTests.cs":      "using Xunit;\nnamespace Sample;\npublic class OuterTests {\n    [Fact] public void Outer() => Assert.True(true);\n    public class Nested {\n        [Fact] public void Inner() => Assert.True(true);\n    }\n}\n",
 		},
 	},
+
+	{
+		name: "dart", image: "dart:3.14.2-sdk",
+		testDir: "test", failing: "test/sub/fails_test.dart", reportFile: "bunpo-times.txt",
+		holdPath: "test/00_hold_test.dart",
+		holdBody: "import 'dart:io';\nimport 'package:test/test.dart';\nvoid main() {\n  test('hold', () {\n    final m = Platform.environment['BUNPO_KILL_MARKER'];\n    if (m != null && m.isNotEmpty) {\n      File(m).writeAsStringSync('started');\n      sleep(const Duration(seconds: 20));\n    }\n    expect(true, isTrue);\n  });\n}\n",
+		killPath: "test/zz_kill_test.dart",
+		killBody: "import 'dart:io';\nimport 'package:test/test.dart';\nvoid main() {\n  test('kill', () {\n    Process.runSync('sh', ['-c', 'kill -9 0']);\n  });\n}\n",
+		decoys: map[string]string{
+			"other/test/fast_test.dart": dartTest(),
+			"test/[ab]_test.dart":       dartTest(),
+			"test/a_test.dart":          dartTest(),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -301,6 +315,10 @@ func csharpPathToClass(path string) string {
 
 func csharpTest(ns, className string) string {
 	return "using Xunit;\nnamespace " + ns + ";\npublic class " + className + " {\n    [Fact] public void Decoy() => Assert.True(true);\n}\n"
+}
+
+func dartTest() string {
+	return "import 'package:test/test.dart';\nvoid main() { test('decoy', () => expect(true, isTrue)); }\n"
 }
 
 // helperScript is a named helper file extracted from a guide's
@@ -742,6 +760,17 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 		}
 	}
 
+	if r.name == "dart" {
+		pkgCfg := filepath.Join(fixtures, "dart", ".dart_tool", "package_config.json")
+		if _, err := os.Stat(pkgCfg); err != nil {
+			return fmt.Errorf("dart package_config.json missing (%s): run internal/junit/testdata/generate.sh dart", pkgCfg)
+		}
+
+		if err := copyFile(pkgCfg, filepath.Join(dir, ".dart_tool", "package_config.json")); err != nil {
+			return err
+		}
+	}
+
 	if s.decoys {
 		for name, body := range r.decoys {
 			path := filepath.Join(dir, filepath.FromSlash(name))
@@ -1034,6 +1063,10 @@ func (e execEnv) dockerCmd(dir, homeDir, name string, displayNum int, script, st
 			"-e", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
 			"-e", "DOTNET_NOLOGO=1",
 		)
+	}
+
+	if strings.HasPrefix(e.image, "dart:") {
+		args = append(args, "-e", "PUB_CACHE="+filepath.Join(e.fixtures, ".pub-cache"))
 	}
 
 	for _, k := range slices.Sorted(maps.Keys(env)) {

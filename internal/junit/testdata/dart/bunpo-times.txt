@@ -1,0 +1,4 @@
+test/fast_test.dart 9
+test/slow_test.dart 162
+test/sub/fails_test.dart -
+test/sub/skips_test.dart 6
