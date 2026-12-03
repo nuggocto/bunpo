@@ -33,6 +33,7 @@ workflow:
 - [Java and Kotlin](docs/guides/java.md)
 - [C#](docs/guides/csharp.md)
 - [Flutter and Dart](docs/guides/dart.md)
+- [Go](docs/guides/go.md)
 
 In GitHub Actions, one step installs Bunpō:
 

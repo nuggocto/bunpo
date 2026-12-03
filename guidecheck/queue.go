@@ -412,6 +412,10 @@ func prepareQueueSuite(dir string, r runner, g guide, qs queueScenario, fixtures
 
 	if qs.killMachine0 {
 		p := filepath.Join(dir, filepath.FromSlash(r.holdPath))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+
 		if err := os.WriteFile(p, []byte(r.holdBody), 0o644); err != nil {
 			return err
 		}
@@ -419,6 +423,10 @@ func prepareQueueSuite(dir string, r runner, g guide, qs queueScenario, fixtures
 
 	if qs.killerFile {
 		p := filepath.Join(dir, filepath.FromSlash(r.killPath))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+
 		if err := os.WriteFile(p, []byte(r.killBody), 0o644); err != nil {
 			return err
 		}

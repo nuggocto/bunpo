@@ -2,7 +2,7 @@
 # Regenerates the golden JUnit reports from the real runners. Afterwards run
 # `go test ./internal/junit -update` and review the diff.
 # Pass runner names to regenerate a subset (default: all).
-# Needs python3, npm, gem, bun, and (for container runners) docker; installs
+# Needs python3, npm, gem, bun, go, and (for container runners) docker; installs
 # only into the work directory.
 set -euo pipefail
 
@@ -239,4 +239,13 @@ if want_container dart; then
 		PUB_CACHE=\"$work/.pub-cache\" dart test --file-reporter=json:dart-report.json -- test/fast_test.dart test/slow_test.dart test/sub/fails_test.dart test/sub/skips_test.dart >/dev/null 2>&1 || true
 		dart tool/bunpo_times.dart dart-report.json bunpo-times.txt"
 	keep_lines dart
+fi
+
+if want go; then
+	prepare go
+	mkdir -p tool
+	cp "$here/../../../scripts/bunpo_times.go" tool/bunpo_times.go
+	go test -count=1 -json example.com/sample/pkg/fast example.com/sample/pkg/slow example.com/sample/pkg/sub/fails example.com/sample/pkg/sub/skips \
+		| go run tool/bunpo_times.go bunpo-times.txt >/dev/null || true
+	keep_lines go
 fi

@@ -82,6 +82,7 @@ func TestGoldenLines(t *testing.T) {
 	}{
 		{"cypress", "cypress/e2e/fast.cy.js", "cypress/e2e/slow.cy.js", "cypress/e2e/sub/fails.cy.js", "cypress/e2e/sub/skips.cy.js"},
 		{"dart", "test/fast_test.dart", "test/slow_test.dart", "test/sub/fails_test.dart", "test/sub/skips_test.dart"},
+		{"go", "example.com/sample/pkg/fast", "example.com/sample/pkg/slow", "example.com/sample/pkg/sub/fails", "example.com/sample/pkg/sub/skips"},
 	}
 
 	for _, tc := range tests {

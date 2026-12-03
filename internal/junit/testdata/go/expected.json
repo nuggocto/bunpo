@@ -1,0 +1,1 @@
+{"example.com/sample/pkg/fast":{"ms":1,"cases":1,"skipped":0,"failed":false},"example.com/sample/pkg/slow":{"ms":154,"cases":1,"skipped":0,"failed":false},"example.com/sample/pkg/sub/fails":{"ms":0,"cases":1,"skipped":0,"failed":true},"example.com/sample/pkg/sub/skips":{"ms":2,"cases":1,"skipped":0,"failed":false}}

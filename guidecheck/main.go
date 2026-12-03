@@ -220,6 +220,22 @@ var runners = []runner{
 			"test/a_test.dart":          dartTest(),
 		},
 	},
+
+	{
+		name:    "go",
+		testDir: "pkg", failing: "pkg/sub/fails/fails_test.go", reportFile: "bunpo-times.txt",
+		holdPath: "pkg/a00hold/hold_test.go",
+		holdBody: "package a00hold\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestHold(t *testing.T) {\n\tif m := os.Getenv(\"BUNPO_KILL_MARKER\"); m != \"\" {\n\t\t_ = os.WriteFile(m, []byte(\"started\"), 0o644)\n\t\ttime.Sleep(20 * time.Second)\n\t}\n}\n",
+		killPath: "pkg/zzkill/kill_test.go",
+		killBody: "package zzkill\n\nimport (\n\t\"syscall\"\n\t\"testing\"\n)\n\nfunc TestKill(t *testing.T) {\n\t_ = syscall.Kill(0, syscall.SIGKILL)\n}\n",
+		pathToID: goPathToPkg,
+		decoys: map[string]string{
+			"root_test.go":                   goTest("sample"),
+			"pkg/internal/priv/priv_test.go": goTest("priv"),
+			"pkg/slow/nested/decoy_test.go":  goTest("nested"),
+			"pkg/slowextra/decoy_test.go":    goTest("slowextra"),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -319,6 +335,19 @@ func csharpTest(ns, className string) string {
 
 func dartTest() string {
 	return "import 'package:test/test.dart';\nvoid main() { test('decoy', () => expect(true, isTrue)); }\n"
+}
+
+func goPathToPkg(path string) string {
+	dir := filepath.ToSlash(filepath.Dir(path))
+	if dir == "." {
+		return "example.com/sample"
+	}
+
+	return "example.com/sample/" + dir
+}
+
+func goTest(pkg string) string {
+	return "package " + pkg + "\n\nimport \"testing\"\n\nfunc TestDecoy(t *testing.T) {}\n"
 }
 
 // helperScript is a named helper file extracted from a guide's

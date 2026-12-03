@@ -137,3 +137,31 @@ func TestSelectRunnersDockerAvailability(t *testing.T) {
 		}
 	})
 }
+
+func TestGoHelperMatchesDogfood(t *testing.T) {
+	g, err := readGuide(filepath.Join("..", "docs", "guides", "go.md"))
+	if err != nil {
+		t.Fatalf("readGuide(go.md): %v", err)
+	}
+
+	var guideHelper string
+	for _, h := range g.helpers {
+		if h.path == "tool/bunpo_times.go" {
+			guideHelper = h.body
+			break
+		}
+	}
+
+	if guideHelper == "" {
+		t.Fatal("docs/guides/go.md missing tool/bunpo_times.go helper")
+	}
+
+	dogfood, err := os.ReadFile(filepath.Join("..", "scripts", "bunpo_times.go"))
+	if err != nil {
+		t.Fatalf("read scripts/bunpo_times.go: %v", err)
+	}
+
+	if guideHelper != string(dogfood) {
+		t.Fatal("docs/guides/go.md tool/bunpo_times.go differs from scripts/bunpo_times.go")
+	}
+}
