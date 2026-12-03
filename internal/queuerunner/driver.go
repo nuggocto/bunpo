@@ -51,10 +51,12 @@ type StatusConfig struct {
 	Entropy Entropy
 }
 
-// StatusResult holds the fetched status and optional RunReport from RunStatus.
+// StatusResult holds the fetched status, optional RunReport, and flaky tests
+// from RunStatus.
 type StatusResult struct {
 	Status    queueapi.StatusResponse
 	Report    manifest.RunReport
+	Flaky     []FlakyTest
 	HasReport bool
 }
 
@@ -159,6 +161,7 @@ func RunStatus(ctx context.Context, cfg StatusConfig) (StatusResult, error) {
 
 	if done.HasReport && done.Report != nil {
 		res.Report = *done.Report
+		res.Flaky = done.Flaky
 		res.HasReport = true
 	}
 

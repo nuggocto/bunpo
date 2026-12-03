@@ -137,7 +137,7 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 			return err
 		}
 
-		return runQueueStatus(ctx, client, *buildID, *dir, runID, con)
+		return runQueueStatus(ctx, client, *buildID, *dir, runID, con, getenv)
 	}
 
 	if visited["run-id"] {
@@ -336,7 +336,7 @@ func formatQueueRunError(err error) error {
 	return checkFailed("%v", err)
 }
 
-func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir string, runID resolvedString, con *console) error {
+func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir string, runID resolvedString, con *console, getenv func(string) string) error {
 	root, err := openDir(dir, true)
 	if err != nil {
 		return err
@@ -382,6 +382,10 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 		con.warn("%s: %s (attempts: %d)", p.State, p.Test, p.Generation)
 	}
 
+	if line := stderrFlakyLine(res.Flaky); line != "" {
+		con.info("%s", line)
+	}
+
 	if res.HasReport {
 		res.Report.RunID = runID.value
 		data, err := manifest.EncodeRunReport(res.Report)
@@ -395,6 +399,8 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 
 		con.info("wrote %s (%d files)%s for bunpo merge", reportName(0), len(res.Report.Tests), runIDNote(runID))
 	}
+
+	writeStepSummary(getenv, renderQueueStepSummary(buildQueueSummary(res, maxStepSummaryRows)), con)
 
 	if st.Verdict == queue.VerdictPassed {
 		con.success("queue passed", "build %s passed (%d tests)", st.BuildID, st.Counts.Total)

@@ -431,6 +431,10 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
   up, or hidden). See
   [docs/cli.md](cli.md) for every command and flag and
   [docs/self-hosting.md](self-hosting.md) for deployment.
+- **`summary`** reads `timings.json` and writes the slowest timed files
+  (median, min–max range, sample count) to standard output as aligned plain
+  text (`--format text`, default) or Markdown (`--format markdown`), capped by
+  `--top` (`1..100`, default `10`).
 - **`version`** (or **`-version`**, **`--version`**) prints the module version
   from the build information.
 
@@ -519,6 +523,36 @@ Command-specific tradeoffs keep detection predictable:
   to the already-merged run, deletes them by their actual file indexes, leaves
   `timings.json` untouched, and exits 0. Re-running a final CI job behaves the
   same way—staying green without double-counting timings.
+
+### Summaries and `$GITHUB_STEP_SUMMARY`
+
+`cmd/bunpo/summary.go` shares one slowest-file builder (`buildTimingSummary`,
+sorted by median descending then path ascending) between `bunpo summary`
+(`text` and `markdown` formats on stdout) and `bunpo merge`.
+
+- **No extra schema in `timings.json` for flaky tests.** Under Bunpō's
+  recommended workflows, static mode saves `timings.json` only when every test
+  job passes, so failure outcomes would rarely persist there. Flaky reporting
+  therefore comes from the live queue's per-build `AttemptRecord` history
+  collected during `StatusMachine` pagination: a test is flaky only if at least
+  one `failed` or `error` attempt was followed by a `passed` attempt in the
+  same build. An `expired` lease followed by a pass reflects runner loss or a
+  timeout, not necessarily a flaky test, so it is excluded.
+- **Output sink, not CI input.** `merge` and `--queue --status` append Markdown
+  to `GITHUB_STEP_SUMMARY` when it is non-empty, using plain `os.OpenFile` with
+  `O_WRONLY|O_APPEND|O_CREATE` (the runner owns that path). Like `NO_COLOR` and
+  `GITHUB_ACTIONS`, `GITHUB_STEP_SUMMARY` is strictly an output sink—it never
+  changes `timings.json` or command exit codes, and any write failure or
+  rendered summary over 64 KiB warns on stderr without failing the command or
+  truncating mid-table. Worker mode and `verify` never write a step summary.
+- **Compact stderr for non-GitHub CI.** `merge` prints one plain `slowest:`
+  line (top 3 files) and `--queue --status` prints one `flaky (passed on
+  retry):` line (up to 5 files plus `and N more`) when any exist, keeping raw
+  Markdown tables out of terminal logs.
+- **GFM table escaping.** File paths inside Markdown table cells escape `|` as
+  `\|` (GFM splits columns before parsing inline code spans) and use a backtick
+  fence longer than any contiguous backtick run in the path, with single-space
+  padding when the path begins or ends with a backtick.
 
 ## Reading test reports
 

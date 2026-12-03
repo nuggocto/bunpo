@@ -61,7 +61,9 @@ on your default branch.
 4. A final job runs **`bunpo verify`**, which checks that every machine split
    the same input and that each file was assigned exactly once, and
    **`bunpo merge`**, which folds the timings into the file your CI caches for
-   next time.
+   next time and writes a Markdown summary to `$GITHUB_STEP_SUMMARY` on GitHub
+   Actions. Run **`bunpo summary`** locally to inspect the slowest files in
+   `.bunpo/timings.json`.
 
 `verify` checks what each machine was asked to run. Your workflow still checks
 that each runner succeeded; the guides do both.

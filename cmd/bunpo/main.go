@@ -20,6 +20,7 @@ Commands:
   record   turn this machine's test report into a run report
   merge    fold every machine's run report into timings.json
   verify   check that every test file was assigned exactly once
+  summary  print slowest files from timings.json
   --queue  run tests from a live queue server (or query --status)
   version  print the version
 
@@ -31,11 +32,12 @@ Exit status: 0 on success, 1 when a check fails, 2 for bad usage or input.
 type command func(args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error
 
 var commands = map[string]command{
-	"split":  cmdSplit,
-	"plan":   cmdPlan,
-	"record": cmdRecord,
-	"merge":  cmdMerge,
-	"verify": cmdVerify,
+	"split":   cmdSplit,
+	"plan":    cmdPlan,
+	"record":  cmdRecord,
+	"merge":   cmdMerge,
+	"verify":  cmdVerify,
+	"summary": cmdSummary,
 }
 
 func main() {

@@ -4,6 +4,7 @@
 package queuerunner
 
 import (
+	"cmp"
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -209,6 +210,14 @@ const (
 	ActDone
 )
 
+// FlakyTest summarizes one test that had a failed or error attempt followed by
+// a passed attempt in the same build. An expired lease followed by a pass is
+// not counted as flaky.
+type FlakyTest struct {
+	Test     string
+	Attempts []queue.AttemptRecord
+}
+
 // Action is one side effect emitted by a sans-I/O machine.
 type Action struct {
 	Kind      ActionKind
@@ -223,6 +232,7 @@ type Action struct {
 	Verdict   queue.Verdict
 	Status    *queueapi.StatusResponse
 	Report    *manifest.RunReport
+	Flaky     []FlakyTest
 	HasReport bool
 	Err       error
 }
@@ -846,6 +856,7 @@ type StatusMachine struct {
 	fgRetry    retryState
 	status     queueapi.StatusResponse
 	report     manifest.RunReport
+	flaky      []FlakyTest
 	cursor     int
 }
 
@@ -933,6 +944,7 @@ func (s *StatusMachine) Step(nowMS int64, ev Event) []Action {
 				Machines: 1,
 				Tests:    make(timing.Report, s.status.Counts.Total),
 			}
+			s.flaky = nil
 			s.cursor = 0
 			s.phase = statusPhasePaging
 			return []Action{s.sendListTests()}
@@ -953,6 +965,13 @@ func (s *StatusMachine) Step(nowMS int64, ev Event) []Action {
 					s.report.Tests[tv.Test] = timing.Observation{Timed: true, MS: tv.DurationMS}
 				} else {
 					s.report.Tests[tv.Test] = timing.Observation{Timed: false, MS: 0}
+				}
+
+				if isFlakyAttempts(tv.Attempts) {
+					s.flaky = append(s.flaky, FlakyTest{
+						Test:     tv.Test,
+						Attempts: slices.Clone(tv.Attempts),
+					})
 				}
 			}
 
@@ -987,7 +1006,8 @@ func (s *StatusMachine) Step(nowMS int64, ev Event) []Action {
 			s.phase = statusPhaseDone
 			if statusReportEligible(fresh) && fresh.Verdict == s.status.Verdict && fresh.Counts.Total == s.status.Counts.Total {
 				rep := s.report
-				return []Action{{Kind: ActDone, Verdict: fresh.Verdict, Status: &fresh, Report: &rep, HasReport: true}}
+				flaky := sortFlakyTests(s.flaky)
+				return []Action{{Kind: ActDone, Verdict: fresh.Verdict, Status: &fresh, Report: &rep, Flaky: flaky, HasReport: true}}
 			}
 
 			return []Action{{Kind: ActDone, Verdict: fresh.Verdict, Status: &fresh, HasReport: false}}
@@ -995,6 +1015,51 @@ func (s *StatusMachine) Step(nowMS int64, ev Event) []Action {
 	}
 
 	return nil
+}
+
+// isFlakyAttempts reports whether attempts contain at least one failed or error
+// attempt followed by a passed attempt in the same build.
+func isFlakyAttempts(attempts []queue.AttemptRecord) bool {
+	seenFail := false
+	for _, att := range attempts {
+		switch att.Status {
+		case queue.AttemptFailed, queue.AttemptError:
+			seenFail = true
+		case queue.AttemptPassed:
+			if seenFail {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func sortFlakyTests(in []FlakyTest) []FlakyTest {
+	if len(in) == 0 {
+		return nil
+	}
+
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b FlakyTest) int {
+		return cmp.Or(
+			cmp.Compare(flakyFailCount(b.Attempts), flakyFailCount(a.Attempts)),
+			cmp.Compare(len(b.Attempts), len(a.Attempts)),
+			cmp.Compare(a.Test, b.Test),
+		)
+	})
+	return out
+}
+
+func flakyFailCount(attempts []queue.AttemptRecord) int {
+	n := 0
+	for _, att := range attempts {
+		if att.Status == queue.AttemptFailed || att.Status == queue.AttemptError {
+			n++
+		}
+	}
+
+	return n
 }
 
 func (s *StatusMachine) sendStatus() Action {

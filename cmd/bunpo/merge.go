@@ -14,7 +14,7 @@ import (
 	"github.com/nuggocto/bunpo/internal/timing"
 )
 
-func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(string) string) error {
+func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, getenv func(string) string) error {
 	fs := newFlags("merge", "merge [--dir DIR]", con)
 	dir := fs.String("dir", defaultDir, "directory holding every machine's run report and the timing file")
 
@@ -53,7 +53,7 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(stri
 	// deleting some reports, retrying must clean up the remaining reports and
 	// succeed rather than failing on the already-deleted machines.
 	if runID != "" && base.HasMergedRun(runID) {
-		return finishAlreadyMerged(root, runID, decoded, con)
+		return finishAlreadyMerged(root, runID, decoded, con, getenv)
 	}
 
 	if err := checkRunReportMachines(decoded); err != nil {
@@ -67,7 +67,7 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(stri
 
 	merged, err := timing.Merge(base, runID, reports)
 	if errors.Is(err, timing.ErrAlreadyMerged) {
-		return finishAlreadyMerged(root, runID, decoded, con)
+		return finishAlreadyMerged(root, runID, decoded, con, getenv)
 	}
 
 	if errors.Is(err, timing.ErrInvalidReport) {
@@ -101,11 +101,18 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, _ func(stri
 		}
 	}
 
-	printMergeSummary(con, base, merged, runID, reports)
+	seen, timed, dropped := printMergeSummary(con, base, merged, runID, reports)
+	if line := stderrSlowestLine(merged); line != "" {
+		con.info("%s", line)
+	}
+
+	// GITHUB_STEP_SUMMARY is purely an output sink; merge still never reads CI
+	// index, total, or run-ID environment variables.
+	writeStepSummary(getenv, renderMergeStepSummary(merged, runID, len(reports), seen, timed, dropped), con)
 	return nil
 }
 
-func finishAlreadyMerged(root *os.Root, runID string, decoded []manifest.RunReport, con *console) error {
+func finishAlreadyMerged(root *os.Root, runID string, decoded []manifest.RunReport, con *console, getenv func(string) string) error {
 	for _, r := range decoded {
 		if err := removeFile(root, reportName(r.Index)); err != nil {
 			return fmt.Errorf("run %s was already merged into %s, but removing %s failed: %w",
@@ -115,6 +122,7 @@ func finishAlreadyMerged(root *os.Root, runID string, decoded []manifest.RunRepo
 
 	con.info("run %s was already merged into %s; skipped and removed %d %s",
 		formatRunIDInfo(runID), timingsName, len(decoded), plural(len(decoded), "report", "reports"))
+	writeStepSummary(getenv, renderAlreadyMergedStepSummary(runID), con)
 	return nil
 }
 
@@ -211,9 +219,7 @@ func mergeMachineList(indexes []int) string {
 	return plural(len(sorted), "machine ", "machines ") + strings.Join(names, ", ")
 }
 
-func printMergeSummary(con *console, base, merged timing.File, runID string, reports []timing.Report) {
-	seen, timed, dropped := 0, 0, 0
-
+func printMergeSummary(con *console, base, merged timing.File, runID string, reports []timing.Report) (seen, timed, dropped int) {
 	for _, r := range reports {
 		for _, o := range r {
 			seen++
@@ -242,4 +248,5 @@ func printMergeSummary(con *console, base, merged timing.File, runID string, rep
 	}
 
 	con.info("%s", summary)
+	return seen, timed, dropped
 }

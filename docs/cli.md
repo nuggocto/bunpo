@@ -1,6 +1,6 @@
 # Bunpō CLI reference
 
-Reference for `bunpo` and `bunpo-server`. `bunpo split` writes test file paths to standard output; every command writes status and error messages to standard error. For the live-queue HTTP contract, see [docs/queue-protocol.md](queue-protocol.md). For deploying `bunpo-server` or the Cloudflare Worker, see [docs/self-hosting.md](self-hosting.md).
+Reference for `bunpo` and `bunpo-server`. `bunpo split` writes test file paths to standard output and `bunpo summary` writes its slowest-file report to standard output; every command writes status and error messages to standard error. For the live-queue HTTP contract, see [docs/queue-protocol.md](queue-protocol.md). For deploying `bunpo-server` or the Cloudflare Worker, see [docs/self-hosting.md](self-hosting.md).
 
 ## Exit codes
 
@@ -61,7 +61,9 @@ bunpo record --index 0 junit.xml
 
 Folds every machine's `report-<index>.json` in `--dir` into `timings.json` (keeping up to 5 timed samples per file, pruning files unseen for 30 merges, and recording the last 30 non-empty merged run IDs), then removes the consumed report files. Fails with exit `1` if reports came from different runs, if any machine's report is missing, or if two reports overlap.
 
-If every present report carries the same non-empty run ID and that ID is already in `timings.json`'s `merged_runs` list (for example after an interrupted merge or a re-run final job), `merge` leaves `timings.json` unchanged, removes the present reports, prints an info line on standard error, and exits `0`. An empty run ID (typical local use) is never recorded or deduplicated.
+After merging, `merge` prints one compact `slowest:` line on standard error (top 3 timed files) and, when `GITHUB_STEP_SUMMARY` is set, appends a Markdown summary with the top 10 slowest files from `timings.json` (skipping with a warning if the summary exceeds 64 KiB or cannot be written; a summary error never changes the exit code).
+
+If every present report carries the same non-empty run ID and that ID is already in `timings.json`'s `merged_runs` list (for example after an interrupted merge or a re-run final job), `merge` leaves `timings.json` unchanged, removes the present reports, prints an info line on standard error, appends a single already-merged line to `GITHUB_STEP_SUMMARY` if set, and exits `0`. An empty run ID (typical local use) is never recorded or deduplicated.
 
 ```sh
 bunpo merge --dir .bunpo
@@ -83,9 +85,26 @@ find tests -name 'test_*.py' | bunpo verify --dir .bunpo
 | --- | --- | --- |
 | `--dir` | `.bunpo` | Directory holding every machine's `manifest-<index>.json` |
 
+### `bunpo summary`
+
+Read-only command that reads `timings.json` from `--dir` and prints the slowest timed files (ordered by median descending, then path ascending, with min–max range or `—` for a single sample) to standard output. Fails with exit `2` if `--dir` or `timings.json` does not exist. For local flaky-test inspection on a live-queue build, use `bunpo --queue URL --build ID --status`.
+
+```sh
+bunpo summary --dir .bunpo
+bunpo summary --dir .bunpo --format markdown --top 10
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--dir` | `.bunpo` | Directory holding `timings.json` |
+| `--format` | `text` | Output format: `text` or `markdown` |
+| `--top` | `10` | Maximum slowest files to list (`1` to `100`) |
+
 ### `bunpo --queue`
 
 Runs in live-queue worker mode (pulling dynamically sized test batches from a queue server until the build finishes) or queries a build's status with `--status`. Plain `http://` is refused outside loopback unless `--allow-insecure-http` is set.
+
+With `--status`, Bunpō prints a compact `flaky (passed on retry):` line on standard error when any test had a `failed` or `error` attempt followed by a `passed` attempt in the same build (an `expired` lease followed by a pass is not counted as flaky; at most 5 names plus `and N more`). When `GITHUB_STEP_SUMMARY` is set, `--status` also appends a bounded Markdown summary (verdict, counts, flaky tests, failed/unresolved tests, and top 10 slowest files; write errors warn without changing the exit code). Worker mode never writes `GITHUB_STEP_SUMMARY`.
 
 ```sh
 # Worker mode (each machine)
@@ -145,6 +164,7 @@ bunpo-server --addr 127.0.0.1:8080 --data /var/lib/bunpo
 | `BUNPO_QUEUE_READ_TOKEN` | `bunpo --queue --status`, `bunpo-server` | Read-only bearer token (`>= 16` bytes, distinct from write token). Preferred by `--status` and used in the browser dashboard. Stripped from child test command environments. |
 | `BUNPO_TESTS_FILE` | Child command of `bunpo --queue` | Absolute path to the newline-delimited list of test files in the current lease (e.g. `.bunpo/queue-<runner-id>.txt`). |
 | `GITHUB_ACTIONS` | `bunpo` | When `true`, formats warnings, errors, and notices as GitHub Actions workflow commands (`::warning::`, `::error::`, `::notice::`) and tailors missing-flag hints. |
+| `GITHUB_STEP_SUMMARY` | `merge`, `--queue --status` | Path to append a bounded Markdown summary (at most 64 KiB). Treated strictly as an output sink (never changes `timings.json` or exit codes; write errors only warn). |
 | `NO_COLOR`, `COLORTERM`, `TERM`, `WT_SESSION` | `bunpo` | Control ANSI label colors on terminal stderr (`NO_COLOR` non-empty or `TERM=dumb` disables color; `COLORTERM=truecolor` or `24bit` enables truecolor). |
 
 ### CI provider detection (index, total, and run ID)
@@ -208,7 +228,7 @@ Every command opens `--dir` (default `.bunpo`) via `os.Root`, preventing path tr
 
 | File | Format version | Written by | Read by | Purpose |
 | --- | --- | --- | --- | --- |
-| `timings.json` | Writes `2`, reads `1` or `2` | `merge` | `split`, `plan`, `merge`, `--queue` | Versioned per-file timing history (up to 5 samples/file; pruned after 30 merges unseen) and the last 30 `merged_runs` IDs. |
+| `timings.json` | Writes `2`, reads `1` or `2` | `merge` | `split`, `plan`, `merge`, `summary`, `--queue` | Versioned per-file timing history (up to 5 samples/file; pruned after 30 merges unseen) and the last 30 `merged_runs` IDs. |
 | `plan.json` | `2` | `plan` | `split --plan` | Precomputed shards, `run_id`, and input/timings digest shared across machines. |
 | `manifest-<index>.json` | `2` | `split` | `record`, `verify` | Machine's assigned files, machine count, `run_id`, and input/timings digest. |
 | `report-<index>.json` | `2` | `record`, `--queue --status` (`report-0.json`) | `merge` | Per-file observed durations (and untimed failure markers) plus `run_id`; removed by `merge` after folding. |
