@@ -559,12 +559,12 @@ func verifyQueueAccepted(serverURL, buildID string, expected []string, r runner,
 		}
 
 		switch {
-		case qs.killerFile && tv.Test == r.killPath:
+		case qs.killerFile && tv.Test == r.testID(r.killPath):
 			if tv.State != "unresolved" || accepted != 0 || tv.Generation != 2 {
 				return fmt.Errorf("killer file %s: state=%s accepted=%d gen=%d; want unresolved, 0, 2",
 					tv.Test, tv.State, accepted, tv.Generation)
 			}
-		case qs.keepFailing && tv.Test == r.failing:
+		case qs.keepFailing && tv.Test == r.testID(r.failing):
 			if tv.State != "failed" || accepted != 1 {
 				return fmt.Errorf("failing file %s: state=%s accepted=%d; want failed, 1",
 					tv.Test, tv.State, accepted)
@@ -576,7 +576,7 @@ func verifyQueueAccepted(serverURL, buildID string, expected []string, r runner,
 			}
 		}
 
-		if qs.killMachine0 && tv.Test == r.holdPath && tv.Generation < 2 {
+		if qs.killMachine0 && tv.Test == r.testID(r.holdPath) && tv.Generation < 2 {
 			return fmt.Errorf("held file %s had generation %d; expected retry (>=2) after machine 0 kill",
 				tv.Test, tv.Generation)
 		}

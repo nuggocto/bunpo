@@ -30,6 +30,7 @@ workflow:
 - [Minitest](docs/guides/minitest.md)
 - [Cypress](docs/guides/cypress.md)
 - [PHPUnit](docs/guides/phpunit.md)
+- [Java and Kotlin](docs/guides/java.md)
 
 In GitHub Actions, one step installs Bunpō:
 

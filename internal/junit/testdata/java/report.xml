@@ -1,0 +1,34 @@
+<testsuites>
+
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.FastTest$Inner" time="0.003" tests="1" errors="0" skipped="0" failures="0">
+  <testcase name="upcases" classname="com.example.FastTest" time="0.002"/>
+</testsuite>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.FastTest" time="0.007" tests="1" errors="0" skipped="0" failures="0">
+  <testcase name="adds" classname="com.example.FastTest" time="0.001"/>
+</testsuite>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.SlowTest" time="0.153" tests="1" errors="0" skipped="0" failures="0">
+  <testcase name="waits" classname="com.example.SlowTest" time="0.152"/>
+</testsuite>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.sub.FailsTest" time="0.006" tests="2" errors="0" skipped="0" failures="1">
+  <testcase name="passes" classname="com.example.sub.FailsTest" time="0.001"/>
+  <testcase name="fails" classname="com.example.sub.FailsTest" time="0.003">
+    <failure message="expected: &lt;2&gt; but was: &lt;1&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <2> but was: <1>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:145)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:531)
+	at com.example.sub.FailsTest.fails(FailsTest.java:15)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></failure>
+  </testcase>
+</testsuite>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.sub.SkipsTest" time="0.017" tests="2" errors="0" skipped="1" failures="0">
+  <testcase name="passes" classname="com.example.sub.SkipsTest" time="0.009"/>
+  <testcase name="isSkipped" classname="com.example.sub.SkipsTest" time="0.0">
+    <skipped message="skipped on purpose"/>
+  </testcase>
+</testsuite></testsuites>

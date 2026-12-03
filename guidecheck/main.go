@@ -47,10 +47,21 @@ type runner struct {
 	holdBody   string
 	killPath   string // kills its runner process group mid-batch
 	killBody   string
+	// pathToID maps a suite file path to the identifier bunpo splits when they
+	// differ (for example Java class names). Nil means the path itself.
+	pathToID func(string) string
 	// decoys are extra test files. One path contains an assigned path and
 	// one name holds glob characters, so a runner that reads arguments as
 	// patterns runs a file it was not given.
 	decoys map[string]string
+}
+
+func (r runner) testID(path string) string {
+	if r.pathToID != nil {
+		return r.pathToID(path)
+	}
+
+	return path
 }
 
 var runners = []runner{
@@ -166,6 +177,20 @@ var runners = []runner{
 			"tests/ATest.php":            phpunitTest("", "ATest"),
 		},
 	},
+
+	{
+		name: "java", image: "maven:3.9.16-eclipse-temurin-21-noble",
+		testDir: "src/test/java", failing: "src/test/java/com/example/sub/FailsTest.java", reportFile: "junit.xml",
+		holdPath: "src/test/java/com/example/A00HoldTest.java",
+		holdBody: "package com.example;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport org.junit.jupiter.api.Test;\nclass A00HoldTest {\n  @Test void hold() throws Exception {\n    String m = System.getenv(\"BUNPO_KILL_MARKER\");\n    if (m != null && !m.isEmpty()) {\n      Files.writeString(Path.of(m), \"started\");\n      Thread.sleep(20000);\n    }\n  }\n}\n",
+		killPath: "src/test/java/com/example/ZzKillTest.java",
+		killBody: "package com.example;\nimport org.junit.jupiter.api.Test;\nclass ZzKillTest {\n  @Test void kill() throws Exception {\n    new ProcessBuilder(\"sh\", \"-c\", \"kill -9 0\").start().waitFor();\n  }\n}\n",
+		pathToID: javaPathToClass,
+		decoys: map[string]string{
+			"src/test/java/other/com/example/FastTest.java": javaTest("other.com.example", "FastTest"),
+			"src/test/java/com/example/FastTestExtra.java":  javaTest("com.example", "FastTestExtra"),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -241,6 +266,16 @@ func phpunitTest(namespace, className string) string {
 	}
 
 	return "<?php\ndeclare(strict_types=1);\n" + ns + "use PHPUnit\\Framework\\TestCase;\nfinal class " + className + " extends TestCase {\n    public function testDecoy(): void { $this->assertTrue(true); }\n}\n"
+}
+
+func javaPathToClass(path string) string {
+	s := strings.TrimPrefix(path, "src/test/java/")
+	s = strings.TrimSuffix(s, ".java")
+	return strings.ReplaceAll(s, "/", ".")
+}
+
+func javaTest(pkg, className string) string {
+	return "package " + pkg + ";\nimport org.junit.jupiter.api.Test;\nclass " + className + " {\n  @Test void decoy() {}\n}\n"
 }
 
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
@@ -541,7 +576,7 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 		}
 
 		want := 0
-		if slices.Contains(share, r.failing) {
+		if slices.Contains(share, r.testID(r.failing)) {
 			want = 1 // the sample suite fails on purpose
 		}
 
@@ -640,6 +675,13 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 
 		if err := os.Symlink(phar, filepath.Join(vendorBin, "phpunit")); err != nil {
 			return err
+		}
+	}
+
+	if r.name == "java" {
+		m2 := filepath.Join(fixtures, ".m2")
+		if _, err := os.Stat(m2); err != nil {
+			return fmt.Errorf("maven repository missing (%s): run internal/junit/testdata/generate.sh java", m2)
 		}
 	}
 
@@ -899,6 +941,14 @@ func (e execEnv) dockerCmd(dir, homeDir, name string, displayNum int, script, st
 	}
 	if stdin != "" {
 		args = append(args, "-i")
+	}
+
+	if strings.HasPrefix(e.image, "maven:") {
+		settings := filepath.Join(homeDir, "settings.xml")
+		body := fmt.Sprintf("<settings><localRepository>%s</localRepository><offline>true</offline></settings>\n", filepath.Join(e.fixtures, ".m2"))
+		if err := os.WriteFile(settings, []byte(body), 0o644); err == nil {
+			args = append(args, "-e", "MAVEN_ARGS=-s "+settings)
+		}
 	}
 
 	for _, k := range slices.Sorted(maps.Keys(env)) {

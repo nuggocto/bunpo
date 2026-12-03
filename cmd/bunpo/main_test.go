@@ -321,6 +321,14 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "tests/FastTest.php",
 			fails:  "tests/Sub/FailsTest.php",
 		},
+
+		{
+			runner: "java",
+			flags:  []string{"--file-from", "classname"},
+			files:  []string{"com.example.FastTest", "com.example.SlowTest", "com.example.sub.FailsTest", "com.example.sub.SkipsTest"},
+			fast:   "com.example.FastTest",
+			fails:  "com.example.sub.FailsTest",
+		},
 	}
 
 	for _, tc := range tests {

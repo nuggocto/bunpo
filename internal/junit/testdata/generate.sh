@@ -22,6 +22,7 @@ CYPRESS_IMAGE=cypress/included:16.5.0
 PHP_IMAGE=php:8.4.28-cli-trixie
 PHPUNIT=12.5.45
 PHPUNIT_SHA256=2223380a477aef6b2ad4dc87d587710bbb608d53f027f2b0210e35cf246c6e72
+MAVEN_IMAGE=maven:3.9.16-eclipse-temurin-21-noble
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -194,4 +195,26 @@ if want_container phpunit; then
 		"\"$phar\" --log-junit report.raw.xml -- tests/FastTest.php tests/SlowTest.php tests/Sub/FailsTest.php tests/Sub/SkipsTest.php >/dev/null 2>&1 || true
 		php -r 'file_put_contents(\"report.xml\", str_replace(\"file=\\\"\" . htmlspecialchars(getcwd() . DIRECTORY_SEPARATOR, ENT_XML1 | ENT_COMPAT, \"UTF-8\"), \"file=\\\"\", file_get_contents(\"report.raw.xml\")));'"
 	keep phpunit
+fi
+
+if want_container java; then
+	prepare java
+	mkdir -p "$work/.m2"
+	docker_run java "$MAVEN_IMAGE" \
+		"mvn -B -q -Dmaven.repo.local=\"$work/.m2\" test >/dev/null 2>&1 || true
+		shopt -s nullglob
+		xmls=(target/surefire-reports/TEST-*.xml)
+		if [ \"\${#xmls[@]}\" -gt 0 ]; then
+			{
+				printf '<testsuites>\n'
+				for f in \"\${xmls[@]}\"; do
+					sed -e 's/^<?xml[^?]*?>//' -e 's/classname=\"\\([^\$\"]*\\)\\\$[^\"]*\"/classname=\"\\1\"/g' \"\$f\"
+				done
+				printf '</testsuites>\n'
+			} > report.xml
+		fi"
+	# Drop the Surefire <properties> dump (JDK/OS/classpath noise) from the golden.
+	sed '/<properties>/,/<\/properties>/d' "$work/java/report.xml" > "$work/java/report.clean.xml"
+	mv "$work/java/report.clean.xml" "$work/java/report.xml"
+	keep java
 fi
