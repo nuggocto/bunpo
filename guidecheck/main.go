@@ -153,6 +153,19 @@ var runners = []runner{
 			"cypress/e2e/a.cy.js":          cypressTest(),
 		},
 	},
+
+	{
+		name: "phpunit", image: "php:8.4.28-cli-trixie",
+		testDir: "tests", failing: "tests/Sub/FailsTest.php", reportFile: "junit.xml",
+		holdPath: "tests/A00HoldTest.php",
+		holdBody: "<?php\ndeclare(strict_types=1);\nuse PHPUnit\\Framework\\TestCase;\nfinal class A00HoldTest extends TestCase {\n    public function testHold(): void {\n        $m = getenv('BUNPO_KILL_MARKER');\n        if ($m !== false && $m !== '') {\n            file_put_contents($m, 'started');\n            sleep(20);\n        }\n        $this->assertTrue(true);\n    }\n}\n",
+		killPath: "tests/ZzKillTest.php",
+		killBody: "<?php\ndeclare(strict_types=1);\nuse PHPUnit\\Framework\\TestCase;\nfinal class ZzKillTest extends TestCase {\n    public function testKill(): void {\n        posix_kill(0, 9);\n    }\n}\n",
+		decoys: map[string]string{
+			"tests/X/tests/FastTest.php": phpunitTest("X", "FastTest"),
+			"tests/ATest.php":            phpunitTest("", "ATest"),
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -219,6 +232,15 @@ func minitestTest(className string) string {
 
 func cypressTest() string {
 	return "describe(\"decoy\", () => {\n  it(\"passes\", () => {});\n});\n"
+}
+
+func phpunitTest(namespace, className string) string {
+	ns := ""
+	if namespace != "" {
+		ns = "namespace " + namespace + ";\n"
+	}
+
+	return "<?php\ndeclare(strict_types=1);\n" + ns + "use PHPUnit\\Framework\\TestCase;\nfinal class " + className + " extends TestCase {\n    public function testDecoy(): void { $this->assertTrue(true); }\n}\n"
 }
 
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
@@ -601,6 +623,22 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 
 	if r.name == "cypress" && g.cypressConfig != "" {
 		if err := os.WriteFile(filepath.Join(dir, "cypress.config.js"), []byte(g.cypressConfig), 0o644); err != nil {
+			return err
+		}
+	}
+
+	if r.name == "phpunit" {
+		phar := filepath.Join(fixtures, ".phpunit", "phpunit-12.5.45.phar")
+		if _, err := os.Stat(phar); err != nil {
+			return fmt.Errorf("phpunit fixture missing (%s): run internal/junit/testdata/generate.sh phpunit", phar)
+		}
+
+		vendorBin := filepath.Join(dir, "vendor", "bin")
+		if err := os.MkdirAll(vendorBin, 0o755); err != nil {
+			return err
+		}
+
+		if err := os.Symlink(phar, filepath.Join(vendorBin, "phpunit")); err != nil {
 			return err
 		}
 	}

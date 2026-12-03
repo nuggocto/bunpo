@@ -19,6 +19,9 @@ BUN=1.4.5
 MINITEST=6.1.0
 MINITEST_REPORTERS=1.8.0
 CYPRESS_IMAGE=cypress/included:16.5.0
+PHP_IMAGE=php:8.4.28-cli-trixie
+PHPUNIT=12.5.45
+PHPUNIT_SHA256=2223380a477aef6b2ad4dc87d587710bbb608d53f027f2b0210e35cf246c6e72
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -171,4 +174,24 @@ if want_container cypress; then
 	docker_run cypress "$CYPRESS_IMAGE" \
 		'npx cypress run --browser chrome >/dev/null 2>&1 || true'
 	keep_lines cypress
+fi
+
+if want_container phpunit; then
+	prepare phpunit
+	phar="$work/.phpunit/phpunit-$PHPUNIT.phar"
+	mkdir -p "$work/.phpunit"
+	if [ ! -f "$phar" ] || [ "$(sha256sum "$phar" | awk '{print $1}')" != "$PHPUNIT_SHA256" ]; then
+		curl -fsSL -o "$phar" "https://phar.phpunit.de/phpunit-$PHPUNIT.phar"
+		got_sha=$(sha256sum "$phar" | awk '{print $1}')
+		if [ "$got_sha" != "$PHPUNIT_SHA256" ]; then
+			rm -f "$phar"
+			echo "phpunit: sha256 mismatch: got $got_sha, want $PHPUNIT_SHA256" >&2
+			exit 1
+		fi
+		chmod +x "$phar"
+	fi
+	docker_run phpunit "$PHP_IMAGE" \
+		"\"$phar\" --log-junit report.raw.xml -- tests/FastTest.php tests/SlowTest.php tests/Sub/FailsTest.php tests/Sub/SkipsTest.php >/dev/null 2>&1 || true
+		php -r 'file_put_contents(\"report.xml\", str_replace(\"file=\\\"\" . htmlspecialchars(getcwd() . DIRECTORY_SEPARATOR, ENT_XML1 | ENT_COMPAT, \"UTF-8\"), \"file=\\\"\", file_get_contents(\"report.raw.xml\")));'"
+	keep phpunit
 fi

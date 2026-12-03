@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="7" assertions="6" errors="0" failures="1" skipped="1" time="0.152576">
+    <testsuite name="FastTest" file="tests/FastTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000298">
+      <testcase name="testAdds" file="tests/FastTest.php" line="8" class="FastTest" classname="FastTest" assertions="1" time="0.000224"/>
+      <testcase name="testUpcases" file="tests/FastTest.php" line="13" class="FastTest" classname="FastTest" assertions="1" time="0.000074"/>
+    </testsuite>
+    <testsuite name="SlowTest" file="tests/SlowTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.150835">
+      <testcase name="testWaits" file="tests/SlowTest.php" line="8" class="SlowTest" classname="SlowTest" assertions="1" time="0.150835"/>
+    </testsuite>
+    <testsuite name="FailsTest" file="tests/Sub/FailsTest.php" tests="2" assertions="2" errors="0" failures="1" skipped="0" time="0.000979">
+      <testcase name="testPasses" file="tests/Sub/FailsTest.php" line="8" class="FailsTest" classname="FailsTest" assertions="1" time="0.000328"/>
+      <testcase name="testFails" file="tests/Sub/FailsTest.php" line="13" class="FailsTest" classname="FailsTest" assertions="1" time="0.000651">
+        <failure type="PHPUnit\Framework\ExpectationFailedException">FailsTest::testFails
+Failed asserting that 1 is identical to 2.
+
+/tmp/bunpo-fixtures/phpunit/tests/Sub/FailsTest.php:15</failure>
+      </testcase>
+    </testsuite>
+    <testsuite name="SkipsTest" file="tests/Sub/SkipsTest.php" tests="2" assertions="1" errors="0" failures="0" skipped="1" time="0.000464">
+      <testcase name="testPasses" file="tests/Sub/SkipsTest.php" line="8" class="SkipsTest" classname="SkipsTest" assertions="1" time="0.000232"/>
+      <testcase name="testIsSkipped" file="tests/Sub/SkipsTest.php" line="13" class="SkipsTest" classname="SkipsTest" assertions="0" time="0.000232">
+        <skipped/>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

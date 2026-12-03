@@ -314,6 +314,13 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "cypress/e2e/fast.cy.js",
 			fails:  "cypress/e2e/sub/fails.cy.js",
 		},
+
+		{
+			runner: "phpunit",
+			files:  []string{"tests/FastTest.php", "tests/SlowTest.php", "tests/Sub/FailsTest.php", "tests/Sub/SkipsTest.php"},
+			fast:   "tests/FastTest.php",
+			fails:  "tests/Sub/FailsTest.php",
+		},
 	}
 
 	for _, tc := range tests {

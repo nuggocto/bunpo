@@ -1,0 +1,1 @@
+{"tests/FastTest.php":{"ms":0,"cases":2,"skipped":0,"failed":false},"tests/SlowTest.php":{"ms":151,"cases":1,"skipped":0,"failed":false},"tests/Sub/FailsTest.php":{"ms":1,"cases":2,"skipped":0,"failed":true},"tests/Sub/SkipsTest.php":{"ms":0,"cases":2,"skipped":1,"failed":false}}

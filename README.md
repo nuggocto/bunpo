@@ -29,6 +29,7 @@ workflow:
 - [bun test](docs/guides/bun.md)
 - [Minitest](docs/guides/minitest.md)
 - [Cypress](docs/guides/cypress.md)
+- [PHPUnit](docs/guides/phpunit.md)
 
 In GitHub Actions, one step installs Bunpō:
 
