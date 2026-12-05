@@ -24,21 +24,30 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 		return err
 	}
 
+	visited := visitedFlags(fs.FlagSet)
+	env := ci.Detect(getenv, split.MaxMachines)
+
+	// The index names this machine's files. Files from an earlier attempt go
+	// before any check below can fail, so a failure leaves nothing that verify
+	// or merge could mistake for this attempt's files.
+	idx, idxErr := resolveIndex(visited["index"], *indexFlag, env, true, split.MaxMachines)
+	if idxErr == nil && idx.set {
+		if err := removeStale(*dir, manifestName(idx.value), reportName(idx.value)); err != nil {
+			return err
+		}
+	}
+
 	if fs.NArg() > 0 {
 		return fs.fail("unexpected argument %q; the test list comes on stdin", fs.Arg(0))
 	}
-
-	visited := visitedFlags(fs.FlagSet)
-	env := ci.Detect(getenv, split.MaxMachines)
 
 	tot, err := resolveTotal(visited["total"], *totalFlag, env, true, split.MaxMachines)
 	if err != nil {
 		return fs.fail("%v", err)
 	}
 
-	idx, err := resolveIndex(visited["index"], *indexFlag, env, true, split.MaxMachines)
-	if err != nil {
-		return fs.fail("%v", err)
+	if idxErr != nil {
+		return fs.fail("%v", idxErr)
 	}
 
 	runID, err := resolveRunID(visited["run-id"], *runIDFlag, env)
@@ -71,15 +80,6 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 		return err
 	}
 	defer root.Close()
-
-	// Files from an earlier attempt on this machine go first, so a failure
-	// anywhere below leaves nothing that verify or merge could mistake for
-	// this attempt's files.
-	for _, name := range []string{manifestName(idx.value), reportName(idx.value)} {
-		if err := removeFile(root, name); err != nil {
-			return err
-		}
-	}
 
 	var m manifest.Manifest
 	if *fromPlan {
@@ -196,6 +196,12 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return err
 	}
 
+	// Remove any leftover plan before the checks below, so a failed plan
+	// never leaves an older run's plan behind in a reused directory.
+	if err := removeStale(*dir, planName); err != nil {
+		return err
+	}
+
 	if fs.NArg() > 0 {
 		return fs.fail("unexpected argument %q; the test list comes on stdin", fs.Arg(0))
 	}
@@ -224,12 +230,6 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return err
 	}
 	defer root.Close()
-
-	// Remove any leftover plan first, so a failed plan never leaves an older
-	// run's plan behind in a reused directory.
-	if err := removeFile(root, planName); err != nil {
-		return err
-	}
 
 	p, _, err := splitList(root, *dir, stdin, tot.value, con)
 	if err != nil {

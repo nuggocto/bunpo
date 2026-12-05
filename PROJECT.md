@@ -240,9 +240,11 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
   missing has incomplete timings.
 - A report from an earlier run must never stand in for the current one.
   `merge` deletes the reports it merged, `split` starts by deleting its own
-  machine's leftover manifest and report, and `plan` starts by deleting any
-  leftover `plan.json`, so a reused directory cannot count a run twice and a
-  failed split or plan leaves no stale file behind.
+  machine's leftover manifest and report, `plan` starts by deleting any
+  leftover `plan.json`, and `record` and `--queue --status` start by deleting
+  their own leftover report. Each deletes before checking its other flags, so
+  a reused directory cannot count a run twice and a failed call leaves no
+  stale file behind.
 - Exit codes: 0 for success, 1 when a check fails (`verify` finds a mismatch,
   `merge` finds a test in two reports), 2 for bad usage or bad input (an
   unknown flag, an unreadable file, an invalid identifier). Warnings, such as a

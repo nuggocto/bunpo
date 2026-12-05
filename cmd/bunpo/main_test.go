@@ -367,7 +367,7 @@ func TestRecordRealReports(t *testing.T) {
 				reportFile = "report.xml"
 			}
 			report := filepath.Join("..", "..", "internal", "junit", "testdata", tc.runner, reportFile)
-			args := slices.Concat([]string{"record", "--dir", dir, "--index", "0"}, tc.flags, []string{report})
+			args := slices.Concat([]string{"record", "--dir", "DIR", "--dir", dir, "--index", "0"}, tc.flags, []string{report})
 			mustBunpo(t, "", args...)
 
 			r := readRunReport(t, dir, 0)
@@ -560,7 +560,7 @@ func TestRecord(t *testing.T) {
 			dir := t.TempDir()
 			writeManifest(t, dir, manifest.Manifest{Index: 0, Machines: 1, Digest: digestA, Tests: tc.assigned})
 
-			args := slices.Concat([]string{"record", "--dir", dir, "--index", "0", "--format", tc.format}, tc.flags)
+			args := slices.Concat([]string{"record", "--dir", "DIR", "--dir", dir, "--index", "0", "--format", tc.format}, tc.flags)
 			if !tc.noReport {
 				path := filepath.Join(dir, "report.txt")
 				put(t, path, []byte(tc.report))
@@ -607,7 +607,7 @@ func TestSplitFailsWhenTheListCannotBeWritten(t *testing.T) {
 	mustBunpo(t, suite, "split", "--dir", dir, "--index", "0", "--total", "1")
 
 	var stderr bytes.Buffer
-	code := run([]string{"split", "--dir", dir, "--index", "0", "--total", "1"}, strings.NewReader(suite), failingWriter{}, &stderr, noEnv)
+	code := run([]string{"split", "--dir", "DIR", "--dir", dir, "--index", "0", "--total", "1"}, strings.NewReader(suite), failingWriter{}, &stderr, noEnv)
 
 	if code != 2 || !strings.Contains(stderr.String(), "writing the test list") {
 		t.Fatalf("exit %d, stderr %q; want exit 2", code, &stderr)
@@ -623,41 +623,103 @@ func TestSplitFailsWhenTheListCannotBeWritten(t *testing.T) {
 	}
 }
 
-func TestPlanRemovesStalePlanOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	mustBunpo(t, suite, "plan", "--dir", dir, "--total", "2")
+// TestFailedCallsLeaveNoStaleFiles runs commands that fail in a directory
+// that still holds their output from an earlier attempt. Each failure must
+// remove that output, so verify and merge never take it for this attempt's.
+// Asking for help is not an attempt and changes nothing.
+func TestFailedCallsLeaveNoStaleFiles(t *testing.T) {
+	lines := filepath.Join(t.TempDir(), "times.txt")
+	put(t, lines, []byte("tests/a.py 10\ntests/b.py 10\ntests/c.py 10\ntests/d.py 10\n"))
 
-	if code, _, _ := bunpo(t, "", "plan", "--dir", dir, "--total", "2"); code != 2 {
-		t.Fatalf("plan with empty stdin exited %d; want 2", code)
+	badXML := filepath.Join(t.TempDir(), "bad.xml")
+	put(t, badXML, []byte("not XML"))
+
+	// DIR stands for each case's directory. It comes before any report
+	// path, because flag parsing stops at the first non-flag argument.
+	split := []string{"manifest-0.json", "report-0.json"}
+	status := []string{"--queue", "http://127.0.0.1:1", "--build", "b1", "--status", "--dir", "DIR"}
+
+	tests := []struct {
+		name     string
+		stdin    string
+		args     []string
+		files    []string
+		wantCode int
+	}{
+		{"plan with no machines", suite, []string{"plan", "--dir", "DIR", "--total", "0"}, []string{"plan.json"}, 2},
+		{"plan with an empty run ID", suite, []string{"plan", "--dir", "DIR", "--total", "2", "--run-id", ""}, []string{"plan.json"}, 2},
+		{"plan with an empty list", "", []string{"plan", "--dir", "DIR", "--total", "2"}, []string{"plan.json"}, 2},
+		{"plan with a stray argument", suite, []string{"plan", "--dir", "DIR", "--total", "2", "extra"}, []string{"plan.json"}, 2},
+		{"split with a stray argument", suite, []string{"split", "--dir", "DIR", "--index", "0", "--total", "1", "extra"}, split, 2},
+		{"split with no machines", suite, []string{"split", "--dir", "DIR", "--index", "0", "--total", "0"}, split, 2},
+		{"split with an empty run ID", suite, []string{"split", "--dir", "DIR", "--index", "0", "--total", "1", "--run-id", ""}, split, 2},
+		{"split with an index out of range", suite, []string{"split", "--dir", "DIR", "--index", "3", "--total", "1"}, []string{"manifest-3.json", "report-3.json"}, 2},
+		{"record with an unknown format", "", []string{"record", "--dir", "DIR", "--index", "0", "--format", "bogus", lines}, []string{"report-0.json"}, 2},
+		{"record with an unknown file source", "", []string{"record", "--dir", "DIR", "--index", "0", "--file-from", "bogus", lines}, []string{"report-0.json"}, 2},
+		{"record with an absolute path prefix", "", []string{"record", "--dir", "DIR", "--index", "0", "--path-prefix", "/abs", lines}, []string{"report-0.json"}, 2},
+		{"record with a bad report", "", []string{"record", "--dir", "DIR", "--index", "0", badXML}, []string{"report-0.json"}, 2},
+		{"status without a token", "", status, []string{"report-0.json"}, 2},
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "plan.json")); err == nil {
-		t.Fatal("stale plan.json remained after failed plan")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range tc.files {
+				put(t, filepath.Join(dir, name), []byte("{}"))
+			}
+
+			if code, _, stderr := bunpo(t, tc.stdin, withDir(tc.args, dir)...); code != tc.wantCode {
+				t.Fatalf("exit %d; want %d\n%s", code, tc.wantCode, stderr)
+			}
+
+			for _, name := range tc.files {
+				if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+					t.Errorf("%s is left after the failed call", name)
+				}
+			}
+		})
 	}
+
+	t.Run("help", func(t *testing.T) {
+		for _, args := range [][]string{{"plan", "--dir", "DIR"}, {"split", "--dir", "DIR"}, {"record", "--dir", "DIR"}, status} {
+			dir := t.TempDir()
+			for _, name := range []string{"plan.json", "manifest-0.json", "report-0.json"} {
+				put(t, filepath.Join(dir, name), []byte("{}"))
+			}
+
+			if code, _, stderr := bunpo(t, "", append(withDir(args, dir), "-h")...); code != 0 {
+				t.Fatalf("%s -h exited %d\n%s", args[0], code, stderr)
+			}
+
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 3 {
+				t.Errorf("%s -h left %d of 3 files (%v)", args[0], len(entries), err)
+			}
+		}
+	})
+
+	t.Run("missing directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "missing")
+		if code, _, _ := bunpo(t, suite, "plan", "--dir", dir, "--total", "0"); code != 2 {
+			t.Fatalf("exit %d; want 2", code)
+		}
+
+		if _, err := os.Stat(dir); err == nil {
+			t.Error("a failed plan created its directory")
+		}
+	})
 }
 
-func TestRecordRemovesStaleReportOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	mustBunpo(t, suite, "split", "--dir", dir, "--index", "0", "--total", "1")
-
-	good := filepath.Join(t.TempDir(), "good.txt")
-	put(t, good, []byte("tests/a.py 10\ntests/b.py 10\ntests/c.py 10\ntests/d.py 10\n"))
-	mustBunpo(t, "", "record", "--dir", dir, "--index", "0", "--format", "lines", good)
-
-	bad := filepath.Join(t.TempDir(), "bad.xml")
-	put(t, bad, []byte("not XML"))
-
-	if code, _, _ := bunpo(t, "", "record", "--dir", dir, "--index", "0", bad); code != 2 {
-		t.Fatalf("record with bad XML exited %d; want 2", code)
+// withDir returns args with every "DIR" replaced by dir.
+func withDir(args []string, dir string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if a == "DIR" {
+			out[i] = dir
+		}
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "report-0.json")); err == nil {
-		t.Fatal("stale report-0.json remained after failed record")
-	}
-
-	if code, _, _ := bunpo(t, "", "merge", "--dir", dir); code != 1 {
-		t.Fatalf("merge after failed record exited %d; want 1", code)
-	}
+	return out
 }
 
 func TestFormatMS(t *testing.T) {
@@ -694,10 +756,12 @@ func TestReusedDirectory(t *testing.T) {
 	times := filepath.Join(t.TempDir(), "times.txt")
 	put(t, times, []byte("tests/a.py 19\ntests/b.py 5\ntests/c.py 5\ntests/d.py 5\n"))
 
-	split := func(dir string) []string { return []string{"split", "--dir", dir, "--index", "0", "--total", "1"} }
+	split := func(dir string) []string {
+		return []string{"split", "--dir", "DIR", "--dir", dir, "--index", "0", "--total", "1"}
+	}
 
 	record := func(dir string) []string {
-		return []string{"record", "--dir", dir, "--index", "0", "--format", "lines", times}
+		return []string{"record", "--dir", "DIR", "--dir", dir, "--index", "0", "--format", "lines", times}
 	}
 
 	merge := func(dir string) []string { return []string{"merge", "--dir", dir} }
@@ -858,7 +922,7 @@ func TestExitCodes(t *testing.T) {
 	put(t, filepath.Join(newer, "timings.json"), []byte(`{"version":9}`))
 
 	split := func(dir string, extra ...string) []string {
-		return append([]string{"split", "--dir", dir}, extra...)
+		return append([]string{"split", "--dir", "DIR", "--dir", dir}, extra...)
 	}
 
 	queueEnv := func(k string) string {
@@ -881,12 +945,12 @@ func TestExitCodes(t *testing.T) {
 	}{
 		{"no command", "", nil, nil, 2},
 		{"help", "", []string{"help"}, nil, 0},
-		{"command help", "", []string{"split", "-h"}, nil, 0},
+		{"command help", "", []string{"split", "--dir", "DIR", "-h"}, nil, 0},
 		{"version", "", []string{"version"}, nil, 0},
 		{"version flag", "", []string{"-version"}, nil, 0},
 		{"version long flag", "", []string{"--version"}, nil, 0},
 		{"unknown command", "", []string{"shuffle"}, nil, 2},
-		{"unknown flag", "", []string{"split", "--machines", "2"}, nil, 2},
+		{"unknown flag", "", []string{"split", "--dir", "DIR", "--machines", "2"}, nil, 2},
 		{"missing index", suite, split(dir, "--total", "2"), nil, 2},
 		{"index out of range", suite, split(dir, "--index", "2", "--total", "2"), nil, 2},
 		{"invalid identifier", "/abs/a.py\n", split(dir, "--index", "0", "--total", "2"), nil, 2},
@@ -895,7 +959,7 @@ func TestExitCodes(t *testing.T) {
 		{"carriage return without a newline", "a.py\r", split(dir, "--index", "0", "--total", "2"), nil, 2},
 		// A discovery command that found nothing must not pass with no tests run.
 		{"empty test list to split", "", split(dir, "--index", "0", "--total", "2"), nil, 2},
-		{"blank test list to plan", "\n\n", []string{"plan", "--dir", dir, "--total", "2"}, nil, 2},
+		{"blank test list to plan", "\n\n", []string{"plan", "--dir", "DIR", "--dir", dir, "--total", "2"}, nil, 2},
 		{"empty test list to verify", "", []string{"verify", "--dir", dir}, nil, 2},
 		{"split from a missing plan", "", split(dir, "--index", "0", "--plan"), nil, 2},
 		{"timing file from a newer release", suite, split(newer, "--index", "0", "--total", "1"), nil, 2},

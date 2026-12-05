@@ -123,6 +123,30 @@ func removeFile(root *os.Root, name string) error {
 	return err
 }
 
+// removeStale deletes the named outputs of an earlier attempt from dir. Each
+// command calls it before any check that can fail, so a failed call never
+// leaves an older file for verify or merge to take as this attempt's. A
+// missing dir holds nothing stale and is not created.
+func removeStale(dir string, names ...string) error {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	for _, name := range names {
+		if err := removeFile(root, name); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // readTimings returns an empty timing file when there is none yet.
 func readTimings(root *os.Root) (timing.File, bool, error) {
 	data, ok, err := readFile(root, timingsName, timing.MaxFileBytes)

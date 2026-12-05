@@ -322,21 +322,23 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
 - **`split --index N --total M`** reads the test list from standard input,
   one path per line, LF or CRLF. On Windows it reads `\` as a separator. It
   splits with `timings.json` when there is one and prints machine N's share.
-  Before anything else it deletes machine N's `manifest-N.json` and
-  `report-N.json` from any earlier attempt, and it writes the new manifest
-  only once the whole list is written. A failure anywhere therefore leaves no
-  manifest for `verify` to accept. An empty test list is an error: a
+  As soon as it knows N, before checking any other flag, it deletes machine
+  N's `manifest-N.json` and `report-N.json` from any earlier attempt, and it
+  writes the new manifest only once the whole list is written. A failure
+  anywhere therefore leaves no manifest for `verify` to accept. An empty test list is an error: a
   discovery command that found nothing would otherwise pass with no tests
   run. A carriage return counts only as part of CRLF; a lone one stays in the
   identifier, which then fails the identifier rules.
   The summary gives the range and average of predicted loads and the longest
   file, and warns about a dominant file and empty shards.
-- **`plan --total M`** removes any leftover `plan.json`, splits once for every
-  machine, and writes the new `plan.json`. **`split --index N --plan`** then
-  takes machine N's share from the plan instead of standard input. Every
-  manifest carries the plan's digest, so `verify` works the same either way.
-- **`record --index N REPORT...`** removes any leftover `report-N.json` first,
-  reads machine N's test reports (see below), and writes the new `report-N.json`.
+- **`plan --total M`** removes any leftover `plan.json` before checking its
+  flags, splits once for every machine, and writes the new `plan.json`.
+  **`split --index N --plan`** then takes machine N's share from the plan
+  instead of standard input. Every manifest carries the plan's digest, so
+  `verify` works the same either way.
+- **`record --index N REPORT...`** removes any leftover `report-N.json` as
+  soon as it knows N, before any other check. It then reads machine N's test
+  reports (see below) and writes the new `report-N.json`.
   It needs this machine's manifest and validates `--path-prefix` upfront. With
   no reports it writes an empty run report, but only when the share was empty.
 - **`merge`** reads every `report-*.json` in a fresh directory holding only the
@@ -360,7 +362,8 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
   build finishes. It exits 0 only on `passed`, 1 otherwise, and 2 on bad usage.
   Use `--allow-insecure-http` for plain `http://` on private networks outside
   loopback.
-- **`--queue URL --build ID --status [--dir DIR]`** reads
+- **`--queue URL --build ID --status [--dir DIR]`** deletes any leftover
+  `report-0.json` before checking its flags, then reads
   `BUNPO_QUEUE_READ_TOKEN` (falling back to `BUNPO_QUEUE_TOKEN`). It prints the
   verdict, counts, failed and unresolved tests, and any `init` conflicts. When
   the build finished with zero unresolved tests and zero conflicts, it writes

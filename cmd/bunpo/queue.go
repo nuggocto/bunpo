@@ -85,6 +85,14 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		return err
 	}
 
+	// Remove any leftover report-0.json before the checks below, so a failed
+	// --status call never leaves an older verdict for merge.
+	if *statusMode {
+		if err := removeStale(*dir, reportName(0)); err != nil {
+			return err
+		}
+	}
+
 	if queueURL == "" {
 		return fs.fail("--queue URL is required")
 	}
@@ -342,11 +350,6 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 		return err
 	}
 	defer root.Close()
-
-	// Remove any leftover report-0.json first so a stale report never survives.
-	if err := removeFile(root, reportName(0)); err != nil {
-		return err
-	}
 
 	existing, err := indexedFiles(root, "report-")
 	if err != nil {

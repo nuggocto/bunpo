@@ -3,6 +3,12 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- Delete a command's earlier output before checking its flags. `split`, `plan`, `record` and `bunpo --queue --status` already deleted their own leftover file from an earlier attempt, but only after their flag checks passed. A call that failed on a bad flag (such as `record --format bogus`, or `--status` with no token) left the old file in place, and a later `merge` in the same directory could take a report from an earlier attempt as this one's.
+
 ## [v0.1.4] - 2026-11-28
 
 ### Fixed
@@ -176,6 +182,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
+[Unreleased]: https://github.com/nuggocto/bunpo/compare/v0.1.4...HEAD
 [v0.1.4]: https://github.com/nuggocto/bunpo/compare/v0.1.3...v0.1.4
 [v0.1.3]: https://github.com/nuggocto/bunpo/compare/v0.1.2...v0.1.3
 [v0.1.2]: https://github.com/nuggocto/bunpo/compare/v0.1.1...v0.1.2

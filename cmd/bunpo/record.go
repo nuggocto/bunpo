@@ -54,12 +54,20 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return fs.fail("%v", err)
 	}
 
+	if !idx.set {
+		return fs.fail("--index is required; %s", missingFlagHint("record", env.Recognized))
+	}
+
+	// Remove any report left by an earlier record attempt on this machine
+	// before any check below can fail, so a failure never leaves a stale
+	// report behind for merge.
+	if err := removeStale(*dir, reportName(idx.value)); err != nil {
+		return err
+	}
+
 	src, ok := fileSources[*fileFrom]
 
 	switch {
-	case !idx.set:
-		return fs.fail("--index is required; %s", missingFlagHint("record", env.Recognized))
-
 	case *format != "junit" && *format != "lines":
 		return fs.fail(`--format must be "junit" or "lines"`)
 
@@ -78,12 +86,6 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return fmt.Errorf("%w; run bunpo split first", err)
 	}
 	defer root.Close()
-
-	// Remove any report left by an earlier record attempt on this machine, so
-	// a failure below never leaves a stale report behind for merge.
-	if err := removeFile(root, reportName(idx.value)); err != nil {
-		return err
-	}
 
 	m, err := readManifest(root, *dir, idx.value)
 	if err != nil {
