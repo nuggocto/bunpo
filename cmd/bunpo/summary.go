@@ -291,16 +291,14 @@ func renderTimingSummaryMarkdown(data timingSummaryData) string {
 	return b.String()
 }
 
-func renderMergeStepSummary(merged timing.File, runID string, reportCount, seen, timed, dropped int) string {
-	data := buildTimingSummary(merged, maxStepSummaryRows)
-
+func renderMergeStepSummary(data timingSummaryData, runID string, reportCount, seen, timed, dropped int) string {
 	var b strings.Builder
 	b.WriteString("### Bunpō timings\n\n")
 
 	if runID != "" {
-		fmt.Fprintf(&b, "Merge %d (run ID %s): ", merged.Run, mdCode(shortRunID(runID)))
+		fmt.Fprintf(&b, "Merge %d (run ID %s): ", data.Run, mdCode(shortRunID(runID)))
 	} else {
-		fmt.Fprintf(&b, "Merge %d: ", merged.Run)
+		fmt.Fprintf(&b, "Merge %d: ", data.Run)
 	}
 
 	fmt.Fprintf(&b, "merged %d %s (%d %s seen, %d timed",
@@ -387,14 +385,14 @@ func renderQueueStepSummary(data queueSummaryData) string {
 	return b.String()
 }
 
-func stderrSlowestLine(f timing.File) string {
-	data := buildTimingSummary(f, maxStderrSlowest)
-	if len(data.Slowest) == 0 {
+func stderrSlowestLine(data timingSummaryData) string {
+	slowest := data.Slowest[:min(maxStderrSlowest, len(data.Slowest))]
+	if len(slowest) == 0 {
 		return ""
 	}
 
-	parts := make([]string, len(data.Slowest))
-	for i, s := range data.Slowest {
+	parts := make([]string, len(slowest))
+	for i, s := range slowest {
 		parts[i] = s.Path + " " + formatMS(s.MedianMS)
 	}
 

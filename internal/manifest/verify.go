@@ -57,7 +57,7 @@ func RunIDProblem(byRun map[string][]int) string {
 
 	var parts []string
 	for _, id := range ids {
-		parts = append(parts, fmt.Sprintf("%s on %s", formatRunID(id), machineList(byRun[id])))
+		parts = append(parts, fmt.Sprintf("%s on %s", formatRunID(id), MachineList(byRun[id])))
 	}
 
 	detail := strings.Join(parts, "; ")
@@ -68,7 +68,7 @@ func RunIDProblem(byRun map[string][]int) string {
 		}
 
 		return fmt.Sprintf("%s came from a different run than the other machines: %s",
-			machineList(odd), detail)
+			MachineList(odd), detail)
 	}
 
 	return "machines came from different runs: " + detail
@@ -104,7 +104,7 @@ func machineProblems(manifests []Manifest) []string {
 	if len(byCount) > 1 {
 		var parts []string
 		for _, n := range slices.Sorted(maps.Keys(byCount)) {
-			parts = append(parts, fmt.Sprintf("%d on %s", n, machineList(byCount[n])))
+			parts = append(parts, fmt.Sprintf("%d on %s", n, MachineList(byCount[n])))
 		}
 
 		problems = append(problems, "machines disagree on the machine count: "+strings.Join(parts, "; "))
@@ -153,7 +153,7 @@ func coverageProblems(manifests []Manifest, input []string) []string {
 
 	for _, id := range slices.Sorted(maps.Keys(owners)) {
 		if len(owners[id]) > 1 {
-			twice = append(twice, fmt.Sprintf("%s (%s)", id, machineList(owners[id])))
+			twice = append(twice, fmt.Sprintf("%s (%s)", id, MachineList(owners[id])))
 		}
 
 		if !inInput[id] {
@@ -186,7 +186,7 @@ func digestProblem(byDigest map[string][]int) string {
 
 	var parts []string
 	for _, d := range digests {
-		parts = append(parts, fmt.Sprintf("%s… on %s", d[:min(12, len(d))], machineList(byDigest[d])))
+		parts = append(parts, fmt.Sprintf("%s… on %s", d[:min(12, len(d))], MachineList(byDigest[d])))
 	}
 
 	detail := strings.Join(parts, "; ")
@@ -197,7 +197,7 @@ func digestProblem(byDigest map[string][]int) string {
 		}
 
 		return fmt.Sprintf("%s split a different input or used different timings than the other machines: %s",
-			machineList(odd), detail)
+			MachineList(odd), detail)
 	}
 
 	return "machines split different inputs or used different timings: " + detail
@@ -225,7 +225,9 @@ func largestGroup(groups map[int][]int) int {
 	return best
 }
 
-func machineList(indexes []int) string {
+// MachineList names machines for a message, in order: "machine 3" or
+// "machines 0, 2, 5".
+func MachineList(indexes []int) string {
 	sorted := slices.Sorted(slices.Values(indexes))
 	names := make([]string, len(sorted))
 	for i, n := range sorted {

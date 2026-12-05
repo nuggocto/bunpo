@@ -102,14 +102,15 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, getenv func
 	}
 
 	seen, timed, dropped := printMergeSummary(con, base, merged, runID, reports)
-	current := seenInLastMerge(merged)
-	if line := stderrSlowestLine(current); line != "" {
+	// One ranking serves both outputs: the stderr line shows its first few rows.
+	slowest := buildTimingSummary(seenInLastMerge(merged), max(maxStepSummaryRows, maxStderrSlowest))
+	if line := stderrSlowestLine(slowest); line != "" {
 		con.info("%s", line)
 	}
 
 	// GITHUB_STEP_SUMMARY is purely an output sink; merge still never reads CI
 	// index, total, or run-ID environment variables.
-	writeStepSummary(getenv, renderMergeStepSummary(current, runID, len(reports), seen, timed, dropped), con)
+	writeStepSummary(getenv, renderMergeStepSummary(slowest, runID, len(reports), seen, timed, dropped), con)
 	return nil
 }
 
@@ -187,7 +188,7 @@ func checkRunReportMachines(decoded []manifest.RunReport) error {
 	if len(byCount) > 1 {
 		var parts []string
 		for _, n := range slices.Sorted(maps.Keys(byCount)) {
-			parts = append(parts, fmt.Sprintf("%d on %s", n, mergeMachineList(byCount[n])))
+			parts = append(parts, fmt.Sprintf("%d on %s", n, manifest.MachineList(byCount[n])))
 		}
 
 		return checkFailed("run reports disagree on the machine count: %s; %s left unchanged",
@@ -208,16 +209,6 @@ func checkRunReportMachines(decoded []manifest.RunReport) error {
 	}
 
 	return nil
-}
-
-func mergeMachineList(indexes []int) string {
-	sorted := slices.Sorted(slices.Values(indexes))
-	names := make([]string, len(sorted))
-	for i, n := range sorted {
-		names[i] = strconv.Itoa(n)
-	}
-
-	return plural(len(sorted), "machine ", "machines ") + strings.Join(names, ", ")
 }
 
 func printMergeSummary(con *console, base, merged timing.File, runID string, reports []timing.Report) (seen, timed, dropped int) {
