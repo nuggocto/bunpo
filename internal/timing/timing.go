@@ -93,48 +93,16 @@ type Entry struct {
 	LastSeen int64
 }
 
-// sampleSlice decodes a JSON array of non-null integers into []int64,
-// rejecting null elements that encoding/json/v2 would otherwise zero out.
+// sampleSlice decodes a JSON array of non-null integers into []int64.
 type sampleSlice []int64
 
 func (s *sampleSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-
-		*s = nil
-		return nil
-	}
-
-	tok, err := dec.ReadToken()
+	values, err := decodeNonNullArray[int64](dec, MaxSamples, "sample")
 	if err != nil {
 		return err
 	}
 
-	if tok.Kind() != '[' {
-		return fmt.Errorf("expected array, got %s", tok.Kind())
-	}
-
-	out := make([]int64, 0, MaxSamples)
-	for dec.PeekKind() != ']' {
-		if dec.PeekKind() == 'n' {
-			return errors.New("sample cannot be null")
-		}
-
-		var v int64
-		if err := json.UnmarshalDecode(dec, &v); err != nil {
-			return err
-		}
-
-		out = append(out, v)
-	}
-
-	if _, err := dec.ReadToken(); err != nil {
-		return err
-	}
-
-	*s = out
+	*s = values
 	return nil
 }
 
@@ -149,44 +117,53 @@ type mergedRunsSlice struct {
 func (s *mergedRunsSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	s.present = true
 
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-
-		s.values = nil
-		return nil
-	}
-
-	tok, err := dec.ReadToken()
+	values, err := decodeNonNullArray[string](dec, MaxMergedRuns, "merged run ID")
 	if err != nil {
 		return err
 	}
 
-	if tok.Kind() != '[' {
-		return fmt.Errorf("expected array, got %s", tok.Kind())
+	s.values = values
+	return nil
+}
+
+// decodeNonNullArray decodes a JSON array whose elements may not be null,
+// which encoding/json/v2 would otherwise decode as zero values. A null array
+// decodes as nil, for the caller to reject or accept. what names an element
+// in errors, and capHint is the usual largest length.
+func decodeNonNullArray[T any](dec *jsontext.Decoder, capHint int, what string) ([]T, error) {
+	if dec.PeekKind() == 'n' {
+		_, err := dec.ReadToken()
+		return nil, err
 	}
 
-	out := make([]string, 0, MaxMergedRuns)
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+
+	if tok.Kind() != '[' {
+		return nil, fmt.Errorf("expected array, got %s", tok.Kind())
+	}
+
+	out := make([]T, 0, capHint)
 	for dec.PeekKind() != ']' {
 		if dec.PeekKind() == 'n' {
-			return errors.New("merged run ID cannot be null")
+			return nil, fmt.Errorf("%s cannot be null", what)
 		}
 
-		var v string
+		var v T
 		if err := json.UnmarshalDecode(dec, &v); err != nil {
-			return err
+			return nil, err
 		}
 
 		out = append(out, v)
 	}
 
 	if _, err := dec.ReadToken(); err != nil {
-		return err
+		return nil, err
 	}
 
-	s.values = out
-	return nil
+	return out, nil
 }
 
 type entryDecodeJSON struct {
