@@ -12,10 +12,9 @@ import (
 )
 
 const (
-	EnvIndex      = "BUNPO_INDEX"
-	EnvTotal      = "BUNPO_TOTAL"
-	EnvRunID      = "BUNPO_RUN_ID"
-	MaxRunIDBytes = timing.MaxRunIDBytes
+	EnvIndex = "BUNPO_INDEX"
+	EnvTotal = "BUNPO_TOTAL"
+	EnvRunID = "BUNPO_RUN_ID"
 )
 
 // Provider identifies a recognized CI system.

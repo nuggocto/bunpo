@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nuggocto/bunpo/internal/ci"
+	"github.com/nuggocto/bunpo/internal/timing"
 )
 
 const testMaxMachines = 256
@@ -294,7 +295,7 @@ func TestDetectRunIDErrorsAndValidation(t *testing.T) {
 	}{
 		{"empty", "", "empty"},
 		{"spaces only", "   ", "whitespace"},
-		{"over 256 bytes", strings.Repeat("a", ci.MaxRunIDBytes+1), "256 byte limit"},
+		{"over 256 bytes", strings.Repeat("a", timing.MaxRunIDBytes+1), "256 byte limit"},
 		{"invalid UTF-8", "bad\xffid", "UTF-8"},
 		{"ASCII control", "a\nb", "control"},
 		{"C1 control", "a\u009bb", "control"},
@@ -309,7 +310,7 @@ func TestDetectRunIDErrorsAndValidation(t *testing.T) {
 		})
 	}
 
-	for _, good := range []string{strings.Repeat("x", ci.MaxRunIDBytes), "jenkins-日本語 build-42"} {
+	for _, good := range []string{strings.Repeat("x", timing.MaxRunIDBytes), "jenkins-日本語 build-42"} {
 		if err := ci.ValidateRunID(good); err != nil {
 			t.Fatalf("ValidateRunID(%q) = %v; want nil", good, err)
 		}
