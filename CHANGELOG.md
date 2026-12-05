@@ -5,15 +5,40 @@ start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/release
 
 ## [Unreleased]
 
+### Upgrading from v0.1.x
+
+- `timings.json` moves to version 2, which adds `merged_runs`: the IDs of the last 30 merged runs. This release reads version 1 and writes version 2 on the next `merge`. A `v0.1.x` binary reads only version 1, so a branch still pinned to `v0.1.x` that restores a cache written by this release fails with `timing file version 2; this build reads version 1`. Upgrade every branch that shares the cache, or change the cache key prefix (for example from `bunpo-timings-` to `bunpo-timings-v2-`).
+- `plan.json`, `manifest-<index>.json` and `report-<index>.json` move to version 2 and carry the run ID. Every job in one run (`plan`, `split`, `record`, `verify`, `merge` and `--queue --status`) must use the same Bunpō version; a `v0.1.x` job fails on a version 2 file with `manifest version 2; this build reads version 1` (or `plan`, `run report`).
+- On GitHub Actions, `merge` and `--queue --status` now append a Markdown summary to the job page, because GitHub always sets `GITHUB_STEP_SUMMARY`. A failed write only warns and never changes the exit code.
+- One CI run now has one run ID. A workflow that runs two `bunpo merge` steps into the same `timings.json` in one run would see the second skipped as already merged; give each step its own `--run-id`, such as `"$GITHUB_RUN_ID-unit"` and `"$GITHUB_RUN_ID-e2e"`.
+- A file whose every case was skipped no longer records a time (see Changed). Files that are always skipped on some runners keep the times recorded where they run.
+
+### Added
+
+- Read the machine index and total from `BUNPO_INDEX` and `BUNPO_TOTAL`, or from GitLab CI (`CI_NODE_INDEX`, converted from 1-based, and `CI_NODE_TOTAL`), Buildkite (`BUILDKITE_PARALLEL_JOB` and `BUILDKITE_PARALLEL_JOB_COUNT`) and CircleCI (`CIRCLE_NODE_INDEX` and `CIRCLE_NODE_TOTAL`), so `--index` and `--total` can be left out. A flag wins over `BUNPO_*`, which wins over the CI provider, and Bunpō prints where each value came from on standard error. `plan` reads only `--total` or `BUNPO_TOTAL`, since a plan job is not one of the parallel jobs. See [CI provider detection](docs/cli.md#ci-provider-detection-index-total-and-run-id).
+- Give each CI run an ID, from `--run-id`, `BUNPO_RUN_ID`, or the provider (`GITHUB_RUN_ID`, `FORGEJO_RUN_ID`, `CI_PIPELINE_ID` on GitLab, `BUILDKITE_BUILD_ID`, `CIRCLE_WORKFLOW_ID`, `CI_PIPELINE_NUMBER` on Woodpecker, `BUILD_TAG` on Jenkins). `split`, `plan` and `--queue --status` write it into their files and `record` copies it from the manifest. `verify` and `merge` fail with status 1 when files come from different runs, and `split --plan` rejects a plan from another run. `merge` skips a run already in `merged_runs` and removes its reports, so re-running the final job cannot count a run twice. An empty run ID, as in local use, is never recorded.
+- `bunpo summary` prints the slowest timed files from `timings.json` as text or Markdown (`--top`, 1 to 100, default 10).
+- `merge` prints a `slowest:` line with the three slowest files the merged run saw, and appends a Markdown summary of the ten slowest to `GITHUB_STEP_SUMMARY` when it is set.
+- `--queue --status` prints a `flaky (passed on retry):` line for tests that failed or errored and then passed in the same build, and appends a Markdown summary (verdict, counts, flaky, failed and unresolved tests, slowest files) to `GITHUB_STEP_SUMMARY` when it is set. Summaries are capped at 64 KiB.
+- Guides for bun test, Minitest, Cypress, PHPUnit, Java and Kotlin (Maven and Gradle), C# (`dotnet test`), Flutter and Dart, and Go (split by package import path). `guidecheck` runs each guide's static and live-queue steps against the real runner, in a container for Cypress, PHPUnit, Java, C# and Dart.
+
 ### Changed
 
 - `bunpo record` records no time for a file whose every case was skipped, and says how many such files it saw. The file stays seen and keeps its earlier times, as a failed file does. Before, it recorded the skipped cases' few milliseconds as a full run, which pulled the file's median down; `bunpo --queue --status` already wrote such files untimed.
+- `docs/queue-protocol.md` now matches the servers on storage errors: a clean failed write returns `503 storage_error`, and an uncertain write on `bunpo-server --data` marks the build broken and returns `500 internal_error`. The paging and lease examples, and the exit codes in the docs, also match the code.
 
 ### Fixed
 
 - Delete a command's earlier output before checking its flags. `split`, `plan`, `record` and `bunpo --queue --status` already deleted their own leftover file from an earlier attempt, but only after their flag checks passed. A call that failed on a bad flag (such as `record --format bogus`, or `--status` with no token) left the old file in place, and a later `merge` in the same directory could take a report from an earlier attempt as this one's.
+- List only files the merged run saw in `merge`'s slowest summary. A renamed or deleted file keeps its samples until it is pruned after 30 unseen merges, and was listed as slow on every run in between.
+- Reject a JUnit report with a `<testcase>` nested inside another, and accept a report or lines file that starts with a UTF-8 byte order mark, as Windows tools often write.
+- Bound each `bunpo --queue` heartbeat to one heartbeat interval, so a stalled connection retries instead of waiting out the 30 s client timeout past the lease TTL. Cap a server's `retry_after_ms` at 60 s, and stop with an error when the server leases a test that is not in this runner's list.
+- Send plain error messages from the Cloudflare Worker, without the code and status repeated in front, and keep the failed and unresolved counts in the build list current while a build runs. Build list updates now run one at a time, so a late `running` entry can no longer overwrite the final one.
+- Save a Worker lease extension from the same clamped clock the lease used, so a backward clock step can never store a deadline earlier than the one promised to the runner.
+- Serve the dashboard at `/index.html` from `bunpo-server`, as the Worker does, and clear the build heading, build count and live status on sign-out.
 - Retry a dashboard build's first load after a network error, `429` or `5xx`, with the same backoff as auto-refresh. Before, a temporary error on opening a build stopped auto-refresh until someone pressed Refresh.
 - Size the `bunpo --queue --status` report from the server's test total only up to the protocol's 20,000-test limit, so a wrong total can no longer ask for a huge allocation before paging starts.
+- Fail `scripts/smoke-server.sh` when another process already holds its port, instead of checking that process, and remove the benchmark's temporary directory when a run fails.
 
 ## [v0.1.4] - 2026-11-28
 
