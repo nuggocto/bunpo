@@ -123,7 +123,7 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return err
 	}
 
-	report, failed := runReport(m, files)
+	report, failed, skipped := runReport(m, files)
 	data, err := manifest.EncodeRunReport(report)
 	if err != nil {
 		return err
@@ -137,6 +137,11 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 	if failed > 0 {
 		summary += fmt.Sprintf("; %d had failures and %s %s earlier times",
 			failed, plural(failed, "keeps", "keep"), plural(failed, "its", "their"))
+	}
+
+	if skipped > 0 {
+		summary += fmt.Sprintf("; %d had every case skipped and %s %s earlier times",
+			skipped, plural(skipped, "keeps", "keep"), plural(skipped, "its", "their"))
 	}
 
 	con.info("%s", summary)
@@ -214,23 +219,29 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 	return nil
 }
 
-// runReport turns report totals into observations. A file with a failure
-// records no time.
-func runReport(m manifest.Manifest, files map[string]junit.File) (manifest.RunReport, int) {
-	report := manifest.RunReport{Index: m.Index, Machines: m.Machines, RunID: m.RunID, Tests: make(timing.Report, len(files))}
-	failed := 0
+// runReport turns report totals into observations and counts the files that
+// record no time: those with a failure, and those whose every case was
+// skipped. A skipped file's few milliseconds say nothing about how long it
+// takes when it runs, and the live queue records such a file untimed too.
+func runReport(m manifest.Manifest, files map[string]junit.File) (report manifest.RunReport, failed, skipped int) {
+	report = manifest.RunReport{Index: m.Index, Machines: m.Machines, RunID: m.RunID, Tests: make(timing.Report, len(files))}
 
 	for id, f := range files {
-		if f.Failed {
+		switch {
+		case f.Failed:
 			report.Tests[id] = timing.Observation{}
 			failed++
-			continue
-		}
 
-		report.Tests[id] = timing.Observation{Timed: true, MS: f.MS()}
+		case f.Cases > 0 && f.Skipped == f.Cases:
+			report.Tests[id] = timing.Observation{}
+			skipped++
+
+		default:
+			report.Tests[id] = timing.Observation{Timed: true, MS: f.MS()}
+		}
 	}
 
-	return report, failed
+	return report, failed, skipped
 }
 
 // readReports adds up every report per canonical identifier, so

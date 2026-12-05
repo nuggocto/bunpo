@@ -632,7 +632,14 @@ nanoseconds would turn 0.4999996 ms into 1 ms.
 A case with a `<failure>` or `<error>` child marks the file failed, and a
 failed file records no time. Skipped cases (direct `<skipped>` children of
 `<testcase>`) are counted on `junit.File.Skipped` and do not fail a file. A
-time can use an exponent, because JavaScript writes very small numbers as
+file whose every case was skipped records no time either, but stays seen. A
+run that skips a whole file, for a missing service or a platform marker, would
+otherwise add a sample near 0 ms and pull down its median for the runs where
+it does run. The cost is that a file skipped on every run is predicted at
+the median of the known times, like a file with no time yet, instead of 0 ms. `--queue --status` already wrote such
+files untimed, so both modes now agree.
+
+A time can use an exponent, because JavaScript writes very small numbers as
 `1e-7`, and a missing time counts as 0, because Playwright omits it on skipped
 cases.
 

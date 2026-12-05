@@ -5,6 +5,10 @@ start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/release
 
 ## [Unreleased]
 
+### Changed
+
+- `bunpo record` records no time for a file whose every case was skipped, and says how many such files it saw. The file stays seen and keeps its earlier times, as a failed file does. Before, it recorded the skipped cases' few milliseconds as a full run, which pulled the file's median down; `bunpo --queue --status` already wrote such files untimed.
+
 ### Fixed
 
 - Delete a command's earlier output before checking its flags. `split`, `plan`, `record` and `bunpo --queue --status` already deleted their own leftover file from an earlier attempt, but only after their flag checks passed. A call that failed on a bad flag (such as `record --format bogus`, or `--status` with no token) left the old file in place, and a later `merge` in the same directory could take a report from an earlier attempt as this one's.

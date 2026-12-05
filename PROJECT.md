@@ -148,6 +148,9 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
   that is too short.
 - A skipped case does not fail its file. Otherwise a file with one
   platform-specific skip would never get a time.
+- A file whose every case was skipped records no time for that run but stays
+  seen, like a failed file. Its few milliseconds say nothing about how long it
+  takes when it runs. The live queue records such a file the same way.
 - JUnit writes times as decimal seconds. Convert them to milliseconds from the
   decimal text, rounding half up, and never through a float.
 - Add up a file's case times exactly and round once per file. Rounding each

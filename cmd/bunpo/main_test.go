@@ -387,21 +387,33 @@ func TestRecordRealReports(t *testing.T) {
 	}
 }
 
-func TestRecordFailureKeepsEarlierTimes(t *testing.T) {
+// TestRecordFailedAndSkippedFilesKeepEarlierTimes covers the files that
+// record no time: a file with a failure, and a file whose every case was
+// skipped. Both stay seen and keep their samples. A file with only some cases
+// skipped still records its time.
+func TestRecordFailedAndSkippedFilesKeepEarlierTimes(t *testing.T) {
 	dir := t.TempDir()
-	writeTimings(t, dir, timing.File{Run: 1, Tests: map[string]timing.Entry{"a.py": samples(100, 110)}})
-	writeManifest(t, dir, manifest.Manifest{Index: 0, Machines: 1, Digest: digestA, Tests: []string{"a.py", "b.py"}})
+	writeTimings(t, dir, timing.File{Run: 1, Tests: map[string]timing.Entry{
+		"a.py": samples(100, 110),
+		"c.py": samples(3000, 3100),
+	}})
+	writeManifest(t, dir, manifest.Manifest{Index: 0, Machines: 1, Digest: digestA, Tests: []string{"a.py", "b.py", "c.py", "d.py"}})
 
 	report := filepath.Join(dir, "junit.xml")
 	put(t, report, []byte(`<testsuite>
 		<testcase file="a.py" time="0.5"/>
 		<testcase file="a.py" time="0.1"><failure/></testcase>
 		<testcase file="b.py" time="0.25"/>
+		<testcase file="c.py" time="0.001"><skipped/></testcase>
+		<testcase file="c.py" time="0.002"><skipped/></testcase>
+		<testcase file="d.py" time="0.4"/>
+		<testcase file="d.py" time="0.001"><skipped/></testcase>
 	</testsuite>`))
 
 	_, stderr := mustBunpo(t, "", "record", "--dir", dir, "--index", "0", report)
-	if !strings.Contains(stderr, "recorded 2 files for machine 0; 1 had failures and keeps its earlier times") {
-		t.Fatalf("stderr = %q", stderr)
+	want := "recorded 4 files for machine 0; 1 had failures and keeps its earlier times; 1 had every case skipped and keeps its earlier times"
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q; want %q", stderr, want)
 	}
 
 	mustBunpo(t, "", "merge", "--dir", dir)
@@ -409,6 +421,14 @@ func TestRecordFailureKeepsEarlierTimes(t *testing.T) {
 
 	if a := f.Tests["a.py"]; !slices.Equal(a.Samples, []int64{100, 110}) || a.LastSeen != 2 {
 		t.Fatalf("a.py = %+v; want its earlier samples kept and seen at run 2", a)
+	}
+
+	if c := f.Tests["c.py"]; !slices.Equal(c.Samples, []int64{3000, 3100}) || c.LastSeen != 2 {
+		t.Fatalf("c.py = %+v; want its earlier samples kept and seen at run 2", c)
+	}
+
+	if d := f.Tests["d.py"]; !slices.Equal(d.Samples, []int64{401}) {
+		t.Fatalf("d.py = %+v; want one 401 ms sample", d)
 	}
 
 	if b := f.Tests["b.py"]; !slices.Equal(b.Samples, []int64{250}) {
