@@ -13,6 +13,7 @@ start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/release
 
 - Delete a command's earlier output before checking its flags. `split`, `plan`, `record` and `bunpo --queue --status` already deleted their own leftover file from an earlier attempt, but only after their flag checks passed. A call that failed on a bad flag (such as `record --format bogus`, or `--status` with no token) left the old file in place, and a later `merge` in the same directory could take a report from an earlier attempt as this one's.
 - Retry a dashboard build's first load after a network error, `429` or `5xx`, with the same backoff as auto-refresh. Before, a temporary error on opening a build stopped auto-refresh until someone pressed Refresh.
+- Size the `bunpo --queue --status` report from the server's test total only up to the protocol's 20,000-test limit, so a wrong total can no longer ask for a huge allocation before paging starts.
 
 ## [v0.1.4] - 2026-11-28
 

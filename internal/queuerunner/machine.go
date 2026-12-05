@@ -939,10 +939,13 @@ func (s *StatusMachine) Step(nowMS int64, ev Event) []Action {
 				return []Action{{Kind: ActDone, Verdict: st.Verdict, Status: &st, HasReport: false}}
 			}
 
+			// The total comes from the server, so it only sizes the map within
+			// the protocol's test limit. The paging check below still compares
+			// the real count with it.
 			s.report = manifest.RunReport{
 				Index:    0,
 				Machines: 1,
-				Tests:    make(timing.Report, s.status.Counts.Total),
+				Tests:    make(timing.Report, min(s.status.Counts.Total, queue.MaxTests)),
 			}
 			s.flaky = nil
 			s.cursor = 0
