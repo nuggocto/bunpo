@@ -441,6 +441,27 @@ describe("dashboard pure core", () => {
     expect(err404.stoppedReason).toBe("error");
   });
 
+  it("retries a temporary error on a build's first load and stops on a permanent one", () => {
+    let now = 50_000;
+    let res = pollStep(createPollState(), { type: "initial_error", httpStatus: 503, nowMS: now });
+    expect(res.state.active).toBe(true);
+    expect(res.state.failures).toBe(1);
+    expect(res.actions).toContainEqual({ type: "schedule", atMS: now + 2 * BASE_POLL_MS, delayMS: 2 * BASE_POLL_MS });
+
+    now = res.state.nextAtMS!;
+    res = pollStep(res.state, { type: "tick", nowMS: now });
+    expect(res.actions).toContainEqual({ type: "fetch" });
+
+    res = pollStep(res.state, { type: "response_ok", verdict: "passed", nowMS: now + 100 });
+    expect(res.state.active).toBe(false);
+    expect(res.state.stoppedReason).toBe("finished");
+
+    const notFound = pollStep(createPollState(), { type: "initial_error", httpStatus: 404, nowMS: now });
+    expect(notFound.state.active).toBe(false);
+    expect(notFound.state.stoppedReason).toBe("error");
+    expect(notFound.actions.some((a) => a.type === "schedule")).toBe(false);
+  });
+
   it("enforces polling invariants across 200 seeded DST runs (min 10s interval, visibility pause, terminal stop, backoff)", () => {
     for (let seed = 1; seed <= 200; seed++) {
       const rng = makeRng(seed);

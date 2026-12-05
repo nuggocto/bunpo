@@ -141,7 +141,8 @@ declare module "*dashboard/core.js" {
     | { type: "visibility"; visible: boolean; nowMS: number }
     | { type: "tick"; nowMS: number }
     | { type: "response_ok"; verdict: string; manual?: boolean; nowMS: number }
-    | { type: "response_error"; httpStatus: number; retryAfterMS?: number; nowMS: number };
+    | { type: "response_error"; httpStatus: number; retryAfterMS?: number; nowMS: number }
+    | { type: "initial_error"; httpStatus: number; retryAfterMS?: number; nowMS: number };
 
   export type PollAction =
     | { type: "schedule"; atMS: number; delayMS: number }

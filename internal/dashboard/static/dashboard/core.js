@@ -271,6 +271,19 @@ export function pollStep(state, ev) {
       actions.push({ type: "cancel" });
     }
   };
+  const backOff = (code, retryAfterMS) => {
+    const retryable = code === 0 || code === 429 || (code >= 500 && code < 600);
+    if (!retryable || s.failures + 1 >= MAX_POLL_FAILURES) {
+      s.active = false;
+      s.stoppedReason = retryable ? "max_retries" : "error";
+      cancel();
+      return;
+    }
+    s.failures++;
+    const exp = Math.min(BASE_POLL_MS * 2 ** s.failures, MAX_POLL_MS);
+    const retryAfter = typeof retryAfterMS === "number" && retryAfterMS > 0 ? retryAfterMS : 0;
+    if (s.active && s.visible) schedule(Math.min(Math.max(exp, retryAfter), MAX_POLL_MS));
+  };
 
   switch (ev.type) {
     case "watch":
@@ -322,22 +335,21 @@ export function pollStep(state, ev) {
         schedule(BASE_POLL_MS);
       }
       break;
-    case "response_error": {
+    case "response_error":
       s.inFlight = false;
-      const code = ev.httpStatus;
-      const retryable = code === 0 || code === 429 || (code >= 500 && code < 600);
-      if (!retryable || s.failures + 1 >= MAX_POLL_FAILURES) {
-        s.active = false;
-        s.stoppedReason = retryable ? "max_retries" : "error";
-        cancel();
-        break;
-      }
-      s.failures++;
-      const exp = Math.min(BASE_POLL_MS * 2 ** s.failures, MAX_POLL_MS);
-      const retryAfter = typeof ev.retryAfterMS === "number" && ev.retryAfterMS > 0 ? ev.retryAfterMS : 0;
-      if (s.active && s.visible) schedule(Math.min(Math.max(exp, retryAfter), MAX_POLL_MS));
+      backOff(ev.httpStatus, ev.retryAfterMS);
       break;
-    }
+    case "initial_error":
+      // The first load failed, so the verdict is unknown. Poll as if the
+      // build were running, so a temporary error retries with the same
+      // backoff; the first successful poll sets the real verdict.
+      s.active = true;
+      s.verdict = "running";
+      s.inFlight = false;
+      s.failures = 0;
+      s.stoppedReason = null;
+      backOff(ev.httpStatus, ev.retryAfterMS);
+      break;
   }
   return { state: s, actions };
 }

@@ -202,7 +202,7 @@ async function renderRoute() {
 async function loadBuilds(gen) {
   const res = await loader.fetch("/api/v1/builds", gen);
   if (res.stale) return;
-  if (!res.ok) return handleFetchError(res.error, false);
+  if (!res.ok) return handleFetchError(res.error, null);
   const rows = sortBuilds(res.value.builds || []);
   $("builds-count").textContent = `${rows.length} build${rows.length === 1 ? "" : "s"}`;
   const tbody = $("builds-tbody");
@@ -245,7 +245,7 @@ async function loadBuild(buildID, gen) {
     renderBuildSummary(st);
   });
   if (res.stale) return;
-  if (!res.ok) return handleFetchError(res.error, false);
+  if (!res.ok) return handleFetchError(res.error, "initial_error");
   const { status: st, timeline, tests } = res.value;
   ui.detailsLastSeenMS = st.last_seen_ms;
   ui.tlTests = timeline.tests || [];
@@ -284,7 +284,7 @@ async function refreshActiveBuild(manual) {
     },
   });
   if (res.stale) return;
-  if (!res.ok) return handleFetchError(res.error, !manual);
+  if (!res.ok) return handleFetchError(res.error, manual ? null : "response_error");
 
   const { status: st, detailsLoaded, detailsLastSeenMS, timeline, tests } = res.value;
   let detailsApplied = !detailsLoaded;
@@ -317,10 +317,12 @@ async function refreshActiveBuild(manual) {
   dispatchPoll({ type: "response_ok", verdict: st.verdict, manual });
 }
 
-function handleFetchError(err, fromPoll) {
+// pollEvent names the poll event to send after a retryable error, or is null
+// when the failed request was not part of polling.
+function handleFetchError(err, pollEvent) {
   if (err.httpStatus === 401) return signOut("Read token rejected (401). Please sign in again.");
   showError(`Request failed: ${err.message}`);
-  if (fromPoll) dispatchPoll({ type: "response_error", httpStatus: err.httpStatus || 0, retryAfterMS: err.retryAfterMS || 0 });
+  if (pollEvent) dispatchPoll({ type: pollEvent, httpStatus: err.httpStatus || 0, retryAfterMS: err.retryAfterMS || 0 });
   announce(`Error: ${err.message}`);
 }
 
@@ -365,7 +367,7 @@ async function loadNextTimelinePage() {
   const res = await loader.fetch(`/api/v1/builds/${encodeURIComponent(ui.buildID)}/tests?cursor=${cursor}&limit=${PAGE_LIMIT}`, gen);
   if (ui.tlLoadingCursor === cursor) ui.tlLoadingCursor = null;
   if (res.stale || cursor !== ui.tlCursor) return;
-  if (!res.ok) return handleFetchError(res.error, false);
+  if (!res.ok) return handleFetchError(res.error, null);
   ui.tlTests = ui.tlTests.concat(res.value.tests || []);
   ui.tlCursor = res.value.next_cursor ?? null;
   ui.tlPages++;
@@ -503,7 +505,7 @@ async function loadTestsPage(reset) {
   if (!reset && seq === ui.filterSeq && ui.testsLoadingCursor === cursor) ui.testsLoadingCursor = null;
   if (res.stale || seq !== ui.filterSeq) return;
   if (!reset && cursor !== ui.nextCursor) return;
-  if (!res.ok) return handleFetchError(res.error, false);
+  if (!res.ok) return handleFetchError(res.error, null);
   ui.tests = reset ? res.value.tests || [] : ui.tests.concat(res.value.tests || []);
   ui.nextCursor = res.value.next_cursor ?? null;
   ui.testsPages = reset ? 1 : ui.testsPages + 1;
