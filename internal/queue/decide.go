@@ -526,7 +526,12 @@ func leaseResponseFromLease(s *State, lease *Lease, deadlineMS int64) LeaseRespo
 }
 
 func selectBatch(s *State, ov *expiryOverlay) []int {
-	var firstPending []int
+	maxBatch := s.Config.MaxBatch
+
+	// No batch takes more than maxBatch first attempts, so only the first
+	// maxBatch in deal order are kept. remainingMS and totalPending still
+	// count every pending test.
+	firstPending := make([]int, 0, maxBatch)
 	firstRetry := -1
 	var remainingMS int64
 	totalPending := 0
@@ -540,7 +545,9 @@ func selectBatch(s *State, ov *expiryOverlay) []int {
 		remainingMS += s.Tests[idx].EffectiveMS
 
 		if s.Tests[idx].Generation == 0 {
-			firstPending = append(firstPending, idx)
+			if len(firstPending) < maxBatch {
+				firstPending = append(firstPending, idx)
+			}
 		} else if firstRetry == -1 {
 			firstRetry = idx
 		}
@@ -552,12 +559,11 @@ func selectBatch(s *State, ov *expiryOverlay) []int {
 	}
 
 	denom := int64(2 * s.Config.Machines)
-	maxBatch := s.Config.MaxBatch
 
 	if remainingMS == 0 {
 		targetCount := int((int64(totalPending) + denom - 1) / denom)
-		targetCount = max(1, min(targetCount, maxBatch, len(firstPending)))
-		return slices.Clone(firstPending[:targetCount])
+		targetCount = max(1, min(targetCount, len(firstPending)))
+		return firstPending[:targetCount]
 	}
 
 	targetMS := (remainingMS + denom - 1) / denom

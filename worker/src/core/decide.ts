@@ -594,6 +594,11 @@ function leaseResponseFromLease(s: State, lease: Lease, deadlineMS: number): Lea
 // Batch size targets ceil(remaining_ms / (2 * machines)), or
 // ceil(pending / (2 * machines)) when every prediction is 0, capped by max_batch.
 function selectBatch(s: State, ov: ExpiryOverlay): number[] {
+  const maxBatch = s.config.max_batch;
+
+  // No batch takes more than maxBatch first attempts, so only the first
+  // maxBatch in deal order are kept. remainingMS and totalPending still
+  // count every pending test.
   const firstPending: number[] = [];
   let firstRetry = -1;
   let remainingMS = 0;
@@ -608,7 +613,9 @@ function selectBatch(s: State, ov: ExpiryOverlay): number[] {
     const t = s.tests[idx]!;
     remainingMS += t.effectiveMS;
     if (t.generation === 0) {
-      firstPending.push(idx);
+      if (firstPending.length < maxBatch) {
+        firstPending.push(idx);
+      }
     } else if (firstRetry === -1) {
       firstRetry = idx;
     }
@@ -619,11 +626,10 @@ function selectBatch(s: State, ov: ExpiryOverlay): number[] {
   }
 
   const denom = 2 * s.config.machines;
-  const maxBatch = s.config.max_batch;
 
   if (remainingMS === 0) {
     let targetCount = Math.floor((totalPending + denom - 1) / denom);
-    targetCount = Math.max(1, Math.min(targetCount, maxBatch, firstPending.length));
+    targetCount = Math.max(1, Math.min(targetCount, firstPending.length));
     return firstPending.slice(0, targetCount);
   }
 
