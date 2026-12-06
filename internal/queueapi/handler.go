@@ -360,7 +360,7 @@ func (h *Handler) handleInit(w http.ResponseWriter, r *http.Request, buildID str
 	}
 
 	// Validate inputs before reserving a build slot.
-	if _, _, err := queue.DecideInit(queue.NewState(h.limits), h.clock(), cmd); err != nil {
+	if err := queue.ValidateInit(h.limits, cmd); err != nil {
 		writeQueueError(w, err)
 		return
 	}
@@ -373,7 +373,7 @@ func (h *Handler) handleInit(w http.ResponseWriter, r *http.Request, buildID str
 
 	if entry.broken {
 		entry.mu.Unlock()
-		writeAPIError(w, &APIError{HTTPStatus: http.StatusInternalServerError, Code: ErrCodeInternalError, Message: "build state is inconsistent"})
+		writeAPIError(w, errBuildBroken)
 		return
 	}
 

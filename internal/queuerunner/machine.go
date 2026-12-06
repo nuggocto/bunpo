@@ -501,7 +501,12 @@ func (m *Machine) handleHeartbeatResponse(nowMS int64, resp Response) []Action {
 				return m.onHeartbeatBudgetExhausted(resp.Err)
 			}
 
-			nextAt := min(nowMS+m.hbRetryMS, m.hbFailStartMS+m.retryCfg.BudgetMS)
+			delay := m.hbRetryMS
+			if jitter := m.hbRetryMS / 4; jitter > 0 {
+				delay += m.ent.Int64N(jitter + 1)
+			}
+
+			nextAt := min(nowMS+delay, m.hbFailStartMS+m.retryCfg.BudgetMS)
 			return []Action{
 				{Kind: ActLogWarn, Message: fmt.Sprintf("heartbeat for lease %d failed (%v); retrying", m.curLease.LeaseID, resp.Err)},
 				m.setHeartbeatTimer(nextAt),

@@ -278,6 +278,28 @@ func (ov *expiryOverlay) verdict(s *State) Verdict {
 	return computeVerdict(ov.counts, len(s.Conflicts) > 0)
 }
 
+// ValidateInit validates an init command against lim without touching any build
+// state. Handlers call this before reserving a build slot.
+func ValidateInit(lim Limits, cmd InitCommand) error {
+	if !ValidBuildID(cmd.BuildID) {
+		return errInvalid("invalid build_id %q", cmd.BuildID)
+	}
+
+	if !ValidRunnerID(cmd.RunnerID) {
+		return errInvalid("invalid runner_id %q", cmd.RunnerID)
+	}
+
+	if err := validateMachineIndex(cmd.MachineIndex); err != nil {
+		return err
+	}
+
+	if err := cmd.Config.validate(lim); err != nil {
+		return err
+	}
+
+	return validateTestList(cmd.Tests, cmd.PredictionsMS, lim.effective().MaxTests)
+}
+
 // DecideInit decides an init command without mutating s.
 //
 // On a 409 init_conflict, DecideInit may return BOTH a conflicted event AND a
@@ -289,23 +311,7 @@ func DecideInit(s *State, nowMS int64, cmd InitCommand) ([]Event, InitResponse, 
 		return nil, InitResponse{}, errInvalid("now_ms must not be negative")
 	}
 
-	if !ValidBuildID(cmd.BuildID) {
-		return nil, InitResponse{}, errInvalid("invalid build_id %q", cmd.BuildID)
-	}
-
-	if !ValidRunnerID(cmd.RunnerID) {
-		return nil, InitResponse{}, errInvalid("invalid runner_id %q", cmd.RunnerID)
-	}
-
-	if err := validateMachineIndex(cmd.MachineIndex); err != nil {
-		return nil, InitResponse{}, err
-	}
-
-	if err := cmd.Config.validate(s.Limits); err != nil {
-		return nil, InitResponse{}, err
-	}
-
-	if err := validateTestList(cmd.Tests, cmd.PredictionsMS, s.Limits.effective().MaxTests); err != nil {
+	if err := ValidateInit(s.Limits, cmd); err != nil {
 		return nil, InitResponse{}, err
 	}
 
@@ -313,8 +319,19 @@ func DecideInit(s *State, nowMS int64, cmd InitCommand) ([]Event, InitResponse, 
 
 	if !s.Initialized {
 		preds := make([]*int64, len(cmd.PredictionsMS))
+		var slab []int64
+		for _, p := range cmd.PredictionsMS {
+			if p != nil {
+				slab = append(slab, *p)
+			}
+		}
+
+		k := 0
 		for i, p := range cmd.PredictionsMS {
-			preds[i] = cloneInt64Ptr(p)
+			if p != nil {
+				preds[i] = &slab[k]
+				k++
+			}
 		}
 
 		deadlineMS := nowMS + cmd.Config.BuildTimeoutMS
@@ -910,8 +927,14 @@ func DecideStatus(s *State, nowMS int64) ([]Event, StatusResponse, error) {
 		})
 	}
 
-	var slowest []SlowestTest
-	var failedProblems, unresolvedProblems []ProblemTest
+	slowest := make([]SlowestTest, 0, MaxStatusSlowest)
+	failedProblems := make([]ProblemTest, 0, MaxStatusProblems)
+	unresolvedProblems := make([]ProblemTest, 0, MaxStatusProblems)
+	problemCount := 0
+	compareSlowest := func(a, b SlowestTest) int {
+		return cmp.Or(cmp.Compare(b.DurationMS, a.DurationMS), cmp.Compare(a.TestIndex, b.TestIndex))
+	}
+
 	for i := range s.Tests {
 		t := &s.Tests[i]
 		st := t.Status
@@ -920,59 +943,50 @@ func DecideStatus(s *State, nowMS int64) ([]Event, StatusResponse, error) {
 		}
 
 		if st == StatusPassed && t.Timed {
-			slowest = append(slowest, SlowestTest{
+			cand := SlowestTest{
 				TestIndex:  t.Index,
 				Test:       t.Path,
 				DurationMS: t.DurationMS,
-			})
+			}
+			if len(slowest) < MaxStatusSlowest || compareSlowest(cand, slowest[MaxStatusSlowest-1]) < 0 {
+				pos, _ := slices.BinarySearchFunc(slowest, cand, compareSlowest)
+				if len(slowest) < MaxStatusSlowest {
+					slowest = append(slowest, SlowestTest{})
+				}
+
+				copy(slowest[pos+1:], slowest[pos:])
+				slowest[pos] = cand
+			}
 		}
 
 		switch st {
 		case StatusFailed:
-			failedProblems = append(failedProblems, ProblemTest{
-				TestIndex:  t.Index,
-				Test:       t.Path,
-				State:      st,
-				Generation: t.Generation,
-			})
+			problemCount++
+			if len(failedProblems) < MaxStatusProblems {
+				failedProblems = append(failedProblems, ProblemTest{
+					TestIndex:  t.Index,
+					Test:       t.Path,
+					State:      st,
+					Generation: t.Generation,
+				})
+			}
 		case StatusUnresolved:
-			unresolvedProblems = append(unresolvedProblems, ProblemTest{
-				TestIndex:  t.Index,
-				Test:       t.Path,
-				State:      st,
-				Generation: t.Generation,
-			})
+			problemCount++
+			if len(unresolvedProblems) < MaxStatusProblems-len(failedProblems) {
+				unresolvedProblems = append(unresolvedProblems, ProblemTest{
+					TestIndex:  t.Index,
+					Test:       t.Path,
+					State:      st,
+					Generation: t.Generation,
+				})
+			}
 		}
 	}
 
-	slices.SortFunc(slowest, func(a, b SlowestTest) int {
-		return cmp.Or(cmp.Compare(b.DurationMS, a.DurationMS), cmp.Compare(a.TestIndex, b.TestIndex))
-	})
-
-	if len(slowest) > MaxStatusSlowest {
-		slowest = slowest[:MaxStatusSlowest]
-	}
-
-	if slowest == nil {
-		slowest = []SlowestTest{}
-	}
-
-	problemCount := len(failedProblems) + len(unresolvedProblems)
 	problems := make([]ProblemTest, 0, min(problemCount, MaxStatusProblems))
-	for _, p := range failedProblems {
-		if len(problems) >= MaxStatusProblems {
-			break
-		}
-
-		problems = append(problems, p)
-	}
-
-	for _, p := range unresolvedProblems {
-		if len(problems) >= MaxStatusProblems {
-			break
-		}
-
-		problems = append(problems, p)
+	problems = append(problems, failedProblems...)
+	if rem := MaxStatusProblems - len(problems); rem > 0 && len(unresolvedProblems) > 0 {
+		problems = append(problems, unresolvedProblems[:min(rem, len(unresolvedProblems))]...)
 	}
 
 	return events, StatusResponse{

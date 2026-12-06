@@ -300,9 +300,7 @@ func driveMachine(ctx context.Context, step func(nowMS int64, ev Event) []Action
 				configureProcessGroup(cmd)
 
 				if err := cmd.Start(); err != nil {
-					d.logWarn("failed to start command: %v", err)
-					post(Event{Kind: EvCommandExited, LeaseID: a.LeaseID, ExitCode: -1, Signaled: true})
-					continue
+					return fmt.Errorf("starting command: %w", err)
 				}
 
 				rc := &runningCmd{

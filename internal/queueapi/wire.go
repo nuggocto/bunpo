@@ -115,13 +115,20 @@ func (p *predictionsWire) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 
 	out := make([]*int64, 0)
+	var slab []int64
+	var present []bool
 	for dec.PeekKind() != ']' {
+		if len(out) >= queue.MaxTests {
+			return fmt.Errorf("predictions_ms has more than %d entries", queue.MaxTests)
+		}
+
 		if dec.PeekKind() == 'n' {
 			if _, err := dec.ReadToken(); err != nil {
 				return err
 			}
 
 			out = append(out, nil)
+			present = append(present, false)
 			continue
 		}
 
@@ -130,12 +137,21 @@ func (p *predictionsWire) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return err
 		}
 
-		cp := v
-		out = append(out, &cp)
+		slab = append(slab, v)
+		out = append(out, nil)
+		present = append(present, true)
 	}
 
 	if _, err := dec.ReadToken(); err != nil {
 		return err
+	}
+
+	k := 0
+	for i, ok := range present {
+		if ok {
+			out[i] = &slab[k]
+			k++
+		}
 	}
 
 	*p = out

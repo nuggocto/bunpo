@@ -56,6 +56,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		return nil, errors.New("queue URL must not embed credentials; pass tokens via environment variables")
 	}
 
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errors.New("queue URL must not include a query string or fragment")
+	}
+
 	switch u.Scheme {
 	case "https":
 	case "http":
@@ -285,6 +289,12 @@ func ParseStatusResponse(status int, raw []byte) (StatusResponse, error) {
 		return StatusResponse{}, fmt.Errorf("status: invalid verdict %q", resp.Verdict)
 	}
 
+	for _, p := range resp.Problems {
+		if !p.State.Valid() {
+			return StatusResponse{}, fmt.Errorf("status: invalid problem state %q", p.State)
+		}
+	}
+
 	return resp, nil
 }
 
@@ -334,6 +344,18 @@ func ParseListTestsResponse(status int, raw []byte) (ListTestsResponse, error) {
 
 	if !validVerdict(resp.Verdict) {
 		return ListTestsResponse{}, fmt.Errorf("list_tests: invalid verdict %q", resp.Verdict)
+	}
+
+	for _, t := range resp.Tests {
+		if !t.State.Valid() {
+			return ListTestsResponse{}, fmt.Errorf("list_tests: invalid test state %q", t.State)
+		}
+
+		for _, att := range t.Attempts {
+			if !att.Status.Valid() {
+				return ListTestsResponse{}, fmt.Errorf("list_tests: invalid attempt status %q", att.Status)
+			}
+		}
 	}
 
 	return resp, nil
@@ -503,7 +525,8 @@ func NewTransportError(msg string) error {
 
 // IsTransientError reports whether err from Client is a transient network,
 // rate-limit, or 5xx server failure that may succeed on retry. Permanent 4xx
-// responses, protocol/decode errors, and context cancellation return false.
+// responses (including too_many_runners), protocol/decode errors, and context
+// cancellation return false.
 func IsTransientError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -516,6 +539,10 @@ func IsTransientError(err error) bool {
 
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
+		if apiErr.Code == queue.ErrCodeTooManyRunners {
+			return false
+		}
+
 		return apiErr.HTTPStatus == http.StatusTooManyRequests || apiErr.HTTPStatus >= 500
 	}
 

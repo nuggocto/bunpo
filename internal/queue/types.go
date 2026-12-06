@@ -132,6 +132,11 @@ const (
 	StatusUnresolved TestStatus = "unresolved"
 )
 
+func (s TestStatus) Valid() bool {
+	return s == StatusPending || s == StatusLeased || s == StatusPassed ||
+		s == StatusFailed || s == StatusSkipped || s == StatusUnresolved
+}
+
 // Outcome is what a runner reports for one attempt.
 type Outcome string
 
@@ -157,6 +162,11 @@ const (
 	AttemptSkipped AttemptStatus = "skipped"
 	AttemptError   AttemptStatus = "error"
 )
+
+func (a AttemptStatus) Valid() bool {
+	return a == AttemptLeased || a == AttemptExpired || a == AttemptPassed ||
+		a == AttemptFailed || a == AttemptSkipped || a == AttemptError
+}
 
 func (a AttemptStatus) HasReportedOutcome() bool {
 	return a == AttemptPassed || a == AttemptFailed || a == AttemptSkipped || a == AttemptError
@@ -266,7 +276,6 @@ type HistoryRecord struct {
 type TestState struct {
 	Index            int
 	Path             string
-	PredictedMS      *int64
 	EffectiveMS      int64
 	Status           TestStatus
 	Generation       int
@@ -494,9 +503,11 @@ func configDigest(cfg Config, tests []string) string {
 		ProtocolVersion, cfg.Machines, cfg.LeaseTTLMS, cfg.BuildTimeoutMS, cfg.MaxAttempts, cfg.MaxBatch,
 	)
 
+	var buf []byte
 	for _, id := range tests {
-		_, _ = h.Write([]byte(id))
-		_, _ = h.Write([]byte{'\n'})
+		buf = append(buf[:0], id...)
+		buf = append(buf, '\n')
+		_, _ = h.Write(buf)
 	}
 
 	return hex.EncodeToString(h.Sum(nil))
@@ -524,15 +535,6 @@ func computeEffectivePredictions(predictions []*int64) []int64 {
 }
 
 func cloneIntPtr(p *int) *int {
-	if p == nil {
-		return nil
-	}
-
-	v := *p
-	return &v
-}
-
-func cloneInt64Ptr(p *int64) *int64 {
 	if p == nil {
 		return nil
 	}

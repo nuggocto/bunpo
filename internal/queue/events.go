@@ -171,7 +171,6 @@ func (s *State) applyInitialized(atMS int64, d *InitializedData) error {
 		tests[i] = TestState{
 			Index:       i,
 			Path:        path,
-			PredictedMS: cloneInt64Ptr(d.PredictionsMS[i]),
 			EffectiveMS: eff[i],
 			Status:      StatusPending,
 		}
@@ -686,13 +685,21 @@ func (s *State) ensureRunner(runnerID string, machineIndex *int, atMS int64) *Ru
 		FirstSeenMS:  atMS,
 	}
 	s.Runners[runnerID] = r
+	// Keep RunnerOrder sorted by FirstSeenMS asc, RunnerID asc; arrivals are
+	// monotonic in practice, so inserting from the tail is O(1).
+	i := len(s.RunnerOrder)
 	s.RunnerOrder = append(s.RunnerOrder, runnerID)
-	// Keep RunnerOrder sorted by FirstSeenMS asc, RunnerID asc.
-	slices.SortFunc(s.RunnerOrder, func(a, b string) int {
-		ra, rb := s.Runners[a], s.Runners[b]
-		return cmp.Or(cmp.Compare(ra.FirstSeenMS, rb.FirstSeenMS), cmp.Compare(a, b))
-	})
+	for i > 0 {
+		prev := s.Runners[s.RunnerOrder[i-1]]
+		if cmp.Or(cmp.Compare(prev.FirstSeenMS, r.FirstSeenMS), cmp.Compare(prev.RunnerID, r.RunnerID)) <= 0 {
+			break
+		}
 
+		s.RunnerOrder[i] = s.RunnerOrder[i-1]
+		i--
+	}
+
+	s.RunnerOrder[i] = runnerID
 	return r
 }
 

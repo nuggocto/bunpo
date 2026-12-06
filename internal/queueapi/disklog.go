@@ -472,23 +472,11 @@ func readBoundedLine(br *bufio.Reader, maxBytes int) (line []byte, complete, mor
 	for {
 		frag, rErr := br.ReadSlice('\n')
 		if len(line)+len(frag) > maxBytes {
-			for errors.Is(rErr, bufio.ErrBufferFull) {
-				_, rErr = br.ReadSlice('\n')
-			}
-
-			if rErr != nil && !errors.Is(rErr, io.EOF) {
+			if rErr != nil && !errors.Is(rErr, bufio.ErrBufferFull) && !errors.Is(rErr, io.EOF) {
 				return nil, false, false, false, rErr
 			}
 
-			if rErr == nil {
-				if _, pErr := br.Peek(1); pErr == nil {
-					moreData = true
-				} else if !errors.Is(pErr, io.EOF) {
-					return nil, false, false, false, pErr
-				}
-			}
-
-			return line, false, moreData, true, nil
+			return nil, false, false, true, nil
 		}
 
 		line = append(line, frag...)

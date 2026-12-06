@@ -1008,3 +1008,55 @@ func TestDriverHeartbeatTimeoutTriggersRetry(t *testing.T) {
 		t.Fatalf("non-heartbeat request unexpectedly received a short per-request context deadline")
 	}
 }
+
+func TestDriverFailsFastWhenCommandCannotStart(t *testing.T) {
+	h, err := queueapi.NewHandler(queueapi.HandlerConfig{
+		WriteToken: "write-secret-token-0123456789abcdef",
+		ReadToken:  "read-secret-token-fedcba9876543210",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	client, err := queueapi.NewClient(queueapi.ClientConfig{
+		BaseURL:    srv.URL,
+		Token:      "write-secret-token-0123456789abcdef",
+		HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	missingBin := filepath.Join(dir, "does-not-exist-runner")
+	_, err = Run(context.Background(), RunConfig{
+		Client:        client,
+		BuildID:       "start-fail-build",
+		Config:        queue.Config{Machines: 2, LeaseTTLMS: 30_000, BuildTimeoutMS: 60_000, MaxAttempts: 2, MaxBatch: 1},
+		Tests:         []string{"tests/a.py", "tests/b.py"},
+		PredictionsMS: []*int64{nil, nil},
+		Dir:           dir,
+		Command:       []string{missingBin},
+		ReportPaths:   []string{filepath.Join(dir, "times.txt")},
+		Format:        "lines",
+		ReadReports:   func([]string) (map[string]junit.File, error) { return nil, errors.New("unused") },
+	})
+	if err == nil || !strings.Contains(err.Error(), "starting command") {
+		t.Fatalf("Run err = %v; want starting command error", err)
+	}
+
+	// The broken worker must stop before reporting errors or burning other tests' attempts.
+	st, err := client.Status(context.Background(), "start-fail-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Verdict != queue.VerdictRunning {
+		t.Fatalf("verdict = %q; want running (broken worker must not finalize build)", st.Verdict)
+	}
+	if st.Counts.Unresolved != 0 || st.Counts.Failed != 0 || st.Counts.Leased != 1 || st.Counts.Pending != 1 {
+		t.Fatalf("counts = %+v; want 1 leased, 1 pending, 0 failed/unresolved", st.Counts)
+	}
+}

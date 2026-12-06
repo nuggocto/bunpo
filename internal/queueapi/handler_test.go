@@ -292,6 +292,7 @@ func TestIsTransientError(t *testing.T) {
 	}{
 		{"nil", nil, false},
 		{"HTTP 429 rate limited", &queueapi.APIError{HTTPStatus: 429, Code: "rate_limited"}, true},
+		{"HTTP 429 too many runners", &queueapi.APIError{HTTPStatus: 429, Code: queue.ErrCodeTooManyRunners}, false},
 		{"HTTP 500 boundary", &queueapi.APIError{HTTPStatus: 500, Code: queueapi.ErrCodeInternalError}, true},
 		{"HTTP 503 storage error", &queueapi.APIError{HTTPStatus: 503, Code: queueapi.ErrCodeStorageError}, true},
 		{"HTTP 499 just below 500", &queueapi.APIError{HTTPStatus: 499, Code: "client_closed"}, false},
@@ -422,6 +423,9 @@ func TestClientURLRules(t *testing.T) {
 		{"embedded userinfo refused on plain http without leaking password", "http://user:s3cretpw@example.com", false, false, "s3cretpw"},
 		{"unparseable url with password does not leak password", "http://user:s3cretpw@[::1", false, false, "s3cretpw"},
 		{"missing host refused", "https://", false, false, ""},
+		{"query string refused", "https://queue.example.com?foo=bar", false, false, ""},
+		{"empty query marker refused", "https://queue.example.com?", false, false, ""},
+		{"fragment refused", "https://queue.example.com#frag", false, false, ""},
 	}
 
 	for _, tc := range cases {
@@ -731,5 +735,56 @@ func TestClientDisconnectDoesNotCancelAppendContext(t *testing.T) {
 
 	if log.sawCancelled.Load() {
 		t.Fatal("EventLog.Append context was cancelled when client disconnected")
+	}
+}
+
+func TestHandlerRejectsNonJSONContentType(t *testing.T) {
+	srv, _ := newTestServer(t, queueapi.HandlerConfig{})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/builds/ct-1/init", strings.NewReader(`{"version":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testWriteTok)
+	req.Header.Set("Content-Type", "text/plain")
+
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d; want 400", resp.StatusCode)
+	}
+	var env struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error.Code != queue.ErrCodeInvalidRequest {
+		t.Fatalf("error.code = %q; want %q", env.Error.Code, queue.ErrCodeInvalidRequest)
+	}
+}
+
+func TestParseResponsesRejectInvalidEnums(t *testing.T) {
+	badStatus := []byte(`{"version":1,"build_id":"b1","digest":"` + strings.Repeat("a", 64) + `","verdict":"failed",` +
+		`"created_at_ms":1,"deadline_ms":100,"finished_at_ms":2,"last_seen_ms":2,` +
+		`"config":{"machines":1,"lease_ttl_ms":10000,"build_timeout_ms":60000,"max_attempts":1,"max_batch":1},` +
+		`"counts":{"total":1,"pending":0,"leased":0,"passed":0,"failed":1,"skipped":0,"unresolved":0},` +
+		`"conflicts_truncated":false,"conflicts":[],"runner_count":1,"runners":[],` +
+		`"slowest":[],"problem_count":1,"problems":[{"test_index":0,"test":"a.py","state":"failed | injected","generation":1}]}`)
+	if _, err := queueapi.ParseStatusResponse(http.StatusOK, badStatus); err == nil {
+		t.Fatal("ParseStatusResponse accepted invalid problem state")
+	}
+
+	badTests := []byte(`{"version":1,"build_id":"b1","verdict":"passed","next_cursor":null,"tests":[{` +
+		`"test_index":0,"test":"a.py","state":"passed","generation":1,"predicted_ms":0,"timed":true,"duration_ms":10,` +
+		`"attempts":[{"attempt_id":"0.1","generation":1,"lease_id":1,"runner_id":"r0","status":"passed\n| evil |","timed":true,"duration_ms":10,"leased_at_ms":1,"finished_at_ms":2}],` +
+		`"history":[],"history_truncated":false}]}`)
+	if _, err := queueapi.ParseListTestsResponse(http.StatusOK, badTests); err == nil {
+		t.Fatal("ParseListTestsResponse accepted invalid attempt status")
 	}
 }
