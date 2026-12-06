@@ -39,6 +39,11 @@ start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/release
 - Retry a dashboard build's first load after a network error, `429` or `5xx`, with the same backoff as auto-refresh. Before, a temporary error on opening a build stopped auto-refresh until someone pressed Refresh.
 - Size the `bunpo --queue --status` report from the server's test total only up to the protocol's 20,000-test limit, so a wrong total can no longer ask for a huge allocation before paging starts.
 - Fail `scripts/smoke-server.sh` when another process already holds its port, instead of checking that process, and remove the benchmark's temporary directory when a run fails.
+- Fail `bunpo --queue` worker mode immediately when the test command cannot start (for example, a missing binary), instead of reporting batch errors and burning `max_attempts` on every leased test. Stop retrying `429 too_many_runners`, reject query strings and fragments in queue URLs, and add jitter to transient heartbeat retries.
+- Reject an empty `--format lines` report on a non-empty shard in `bunpo record`, cap distinct files per report at 200,000, enforce `samples` and `merged_runs` length limits during JSON streaming in `timings.json`, and cap `predictions_ms` at 20,000 entries during `/init` decoding.
+- Quote paths that contain control characters in CLI text and stderr output, neutralize line breaks in Markdown summaries and GitHub Actions info lines, validate test and attempt status enums returned by a queue server, and escape `version` in `scripts/install.sh` error lines.
+- Fix Cloudflare Worker alarm and `BuildIndex` edge cases: re-check the expected alarm after awaiting a build-index sync so a concurrent finish cannot lose its retention alarm, reset the index retry counter when a build becomes terminal, abort the Durable Object if in-memory event application fails after SQLite commit, and skip writing expired or capped-out builds to `BuildIndex` SQLite.
+- Strip CI and `BUNPO_*` environment variables in `benchmark` so running it inside CI does not tag simulated runs with the host run ID.
 
 ## [v0.1.4] - 2026-11-28
 

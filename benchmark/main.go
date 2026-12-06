@@ -329,12 +329,42 @@ func machineDir(dir string, run, index int) string {
 	return filepath.Join(dir, fmt.Sprintf("run-%d", run+1), fmt.Sprintf("machine-%d", index), ".bunpo")
 }
 
+// benchmarkEnv strips CI and Bunpō environment variables so running the
+// benchmark inside a CI job does not tag simulated runs with the host run ID
+// or write to GITHUB_STEP_SUMMARY.
+func benchmarkEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		switch {
+		case strings.HasPrefix(key, "BUNPO_"),
+			strings.HasPrefix(key, "GITHUB_"),
+			strings.HasPrefix(key, "GITLAB_"),
+			strings.HasPrefix(key, "BUILDKITE_"),
+			strings.HasPrefix(key, "CIRCLE"),
+			strings.HasPrefix(key, "FORGEJO_"),
+			strings.HasPrefix(key, "WOODPECKER_"),
+			strings.HasPrefix(key, "CI_"),
+			key == "CI",
+			key == "BUILDKITE",
+			key == "JENKINS_URL",
+			key == "BUILD_TAG":
+			continue
+		}
+
+		env = append(env, kv)
+	}
+
+	return env
+}
+
 // command runs name in dir with stdin and returns its standard output. A
 // test failure fails the benchmark: every test here only sleeps.
 func command(dir, stdin, name string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
+	cmd.Env = benchmarkEnv()
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 

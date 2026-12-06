@@ -104,7 +104,7 @@ bunpo summary --dir .bunpo --format markdown --top 10
 
 Runs in live-queue worker mode (pulling dynamically sized test batches from a queue server until the build finishes) or queries a build's status with `--status`. Plain `http://` is refused outside loopback unless `--allow-insecure-http` is set.
 
-With `--status`, Bunpō prints a compact `flaky (passed on retry):` line on standard error when any test had a `failed` or `error` attempt followed by a `passed` attempt in the same build (an `expired` lease followed by a pass is not counted as flaky; at most 5 names plus `and N more`). When `GITHUB_STEP_SUMMARY` is set, `--status` also appends a bounded Markdown summary (verdict, counts, flaky tests, failed/unresolved tests, and top 10 slowest files; write errors warn without changing the exit code). Worker mode never writes `GITHUB_STEP_SUMMARY`.
+With `--status`, when the build finished with no unresolved tests or init conflicts, Bunpō pages `/tests` and prints a compact `flaky (passed on retry):` line on standard error if any test had a `failed` or `error` attempt followed by a `passed` attempt in the same build (an `expired` lease followed by a pass is not counted as flaky; at most 5 names plus `and N more`; note that `failed` is terminal on Bunpō's queue server). When `GITHUB_STEP_SUMMARY` is set, `--status` also appends a bounded Markdown summary (verdict, counts, flaky tests when paged, failed/unresolved tests, and top 10 slowest files; write errors warn without changing the exit code). Worker mode never writes `GITHUB_STEP_SUMMARY`.
 
 ```sh
 # Worker mode (each machine)
