@@ -3,7 +3,6 @@ package timing
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 )
@@ -101,21 +100,31 @@ func checkReports(reports []Report) error {
 	owner := make(map[string]int)
 
 	for i, r := range reports {
-		// Sorted, so bad input always reports the same test.
-		for _, id := range slices.Sorted(maps.Keys(r)) {
+		var firstBadID string
+		var firstErr error
+		for id, obs := range r {
+			var err error
 			if !validID(id) {
-				return fmt.Errorf("%w: non-canonical test identifier %q", ErrInvalidReport, id)
+				err = fmt.Errorf("%w: non-canonical test identifier %q", ErrInvalidReport, id)
+			} else if j, dup := owner[id]; dup {
+				err = fmt.Errorf("%w: test %q appears in reports %d and %d", ErrInvalidReport, id, j, i)
+			} else if obs.Timed && (obs.MS < 0 || obs.MS > MaxDurationMS) {
+				err = fmt.Errorf("%w: test %q has duration %d ms outside 0 to %d", ErrInvalidReport, id, obs.MS, MaxDurationMS)
 			}
 
-			if j, dup := owner[id]; dup {
-				return fmt.Errorf("%w: test %q appears in reports %d and %d", ErrInvalidReport, id, j, i)
+			if err != nil {
+				if firstErr == nil || id < firstBadID {
+					firstBadID, firstErr = id, err
+				}
+
+				continue
 			}
 
 			owner[id] = i
+		}
 
-			if obs := r[id]; obs.Timed && (obs.MS < 0 || obs.MS > MaxDurationMS) {
-				return fmt.Errorf("%w: test %q has duration %d ms outside 0 to %d", ErrInvalidReport, id, obs.MS, MaxDurationMS)
-			}
+		if firstErr != nil {
+			return firstErr
 		}
 	}
 

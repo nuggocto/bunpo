@@ -37,7 +37,10 @@ tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 stable_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
 
 if [ -n "$version" ] && ! [[ $version =~ $tag_pattern ]]; then
-	echo "::error title=bunpo::invalid version $version; expected a release tag such as v0.0.3"
+	safe_version=${version//%/%25}
+	safe_version=${safe_version//$'\r'/%0D}
+	safe_version=${safe_version//$'\n'/%0A}
+	echo "::error title=bunpo::invalid version $safe_version; expected a release tag such as v0.0.3"
 	exit 1
 fi
 

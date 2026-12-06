@@ -288,7 +288,7 @@ func printSummary(con *console, p split.Plan, found bool, dir string) {
 	}
 
 	if hasKnown && len(p.Tests) > 0 {
-		longest := p.Tests[slices.Index(p.Durations, p.LargestMS())]
+		longest := safePath(p.Tests[slices.Index(p.Durations, p.LargestMS())])
 		average := formatMS(p.TotalMS() / int64(p.Machines))
 
 		con.info("predicted machine loads from %s to %s, average %s; longest file %s at %s",

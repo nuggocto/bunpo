@@ -119,6 +119,10 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return err
 	}
 
+	if *format == "lines" && len(m.Tests) > 0 && len(files) == 0 {
+		return fmt.Errorf("reports contain no entries for machine %d; the runner may have failed before writing them", idx.value)
+	}
+
 	if err := compareWithManifest(con, m, files); err != nil {
 		return err
 	}
@@ -202,7 +206,7 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 
 	case len(extra) > 0 && len(extra) == len(files):
 		return fmt.Errorf("none of the %d files in the reports were assigned to machine %d (first: %s); "+
-			"check --index, --file-from and --path-prefix", len(files), m.Index, extra[0])
+			"check --index, --file-from and --path-prefix", len(files), m.Index, safePath(extra[0]))
 
 	case len(extra) > 0:
 		n := len(extra)
@@ -269,9 +273,13 @@ func readReports(paths []string, opts reportOptions) (map[string]junit.File, err
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 
+			if _, exists := files[id]; !exists && len(files) >= split.MaxTests {
+				return nil, fmt.Errorf("reports name more than %d files", split.MaxTests)
+			}
+
 			sum, ok := files[id].Add(file)
 			if !ok {
-				return nil, fmt.Errorf("%s adds up to more than %d ms across the reports", id, timing.MaxDurationMS)
+				return nil, fmt.Errorf("%s adds up to more than %d ms across the reports", safePath(id), timing.MaxDurationMS)
 			}
 
 			files[id] = sum

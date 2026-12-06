@@ -21,6 +21,7 @@ const (
 	MaxReportBytes = 64 << 20
 	MaxDepth       = 32 // real reports nest four levels
 	MaxCases       = 2_000_000
+	MaxFiles       = 200_000 // matches split.MaxTests
 )
 
 var (
@@ -94,16 +95,16 @@ func (f File) Add(g File) (File, bool) {
 }
 
 func Read(r io.Reader, src Source) (Report, error) {
-	return read(r, src, MaxReportBytes)
+	return read(r, src, MaxReportBytes, MaxFiles)
 }
 
-// read takes the size limit as a parameter so tests can reach it cheaply.
-func read(r io.Reader, src Source, maxBytes int64) (Report, error) {
+// read takes the bounds as parameters so tests can reach them cheaply.
+func read(r io.Reader, src Source, maxBytes int64, maxFiles int) (Report, error) {
 	if src != FileAttribute && src != Classname && src != SuiteName {
 		return Report{}, fmt.Errorf("unknown file source %d", src)
 	}
 
-	p := &parser{src: src, report: Report{Files: map[string]File{}}}
+	p := &parser{src: src, maxFiles: maxFiles, report: Report{Files: map[string]File{}}}
 	dec := xml.NewDecoder(stripUTF8BOM(&limitReader{r: r, max: maxBytes}))
 
 	for {
@@ -125,7 +126,7 @@ func read(r io.Reader, src Source, maxBytes int64) (Report, error) {
 
 		// Text outside the root means the file is not one JUnit document.
 		case xml.CharData:
-			if p.depth == 0 && len(strings.TrimSpace(string(t))) > 0 {
+			if p.depth == 0 && len(bytes.TrimSpace(t)) > 0 {
 				err = fmt.Errorf("%w: text outside the root element", ErrInvalidReport)
 			}
 		}
@@ -148,12 +149,13 @@ type suite struct {
 }
 
 type parser struct {
-	src     Source
-	report  Report
-	suites  []suite // enclosing testsuites, innermost last
-	depth   int
-	cases   int
-	sawRoot bool
+	src      Source
+	maxFiles int
+	report   Report
+	suites   []suite // enclosing testsuites, innermost last
+	depth    int
+	cases    int
+	sawRoot  bool
 
 	// The open testcase, if inCase.
 	inCase  bool
@@ -264,7 +266,7 @@ func (p *parser) end() error {
 			skipped = 1
 		}
 
-		if err := p.report.add(p.file, File{Seconds: p.seconds, Cases: 1, Skipped: skipped, Failed: p.failed}); err != nil {
+		if err := p.report.add(p.file, File{Seconds: p.seconds, Cases: 1, Skipped: skipped, Failed: p.failed}, p.maxFiles); err != nil {
 			return err
 		}
 	}
@@ -281,11 +283,11 @@ func (p *parser) end() error {
 // Splitting at the last whitespace keeps paths with spaces, and repeated
 // paths add up.
 func ReadLines(r io.Reader) (Report, error) {
-	return readLines(r, MaxReportBytes, MaxCases)
+	return readLines(r, MaxReportBytes, MaxCases, MaxFiles)
 }
 
 // readLines takes the bounds as parameters so tests can reach them cheaply.
-func readLines(r io.Reader, maxBytes int64, maxLines int) (Report, error) {
+func readLines(r io.Reader, maxBytes int64, maxLines, maxFiles int) (Report, error) {
 	report := Report{Files: map[string]File{}}
 
 	sc := bufio.NewScanner(stripUTF8BOM(&limitReader{r: r, max: maxBytes}))
@@ -309,7 +311,7 @@ func readLines(r io.Reader, maxBytes int64, maxLines int) (Report, error) {
 
 		field := text[i+1:]
 		if field == "-" {
-			if err := report.add(path, File{Cases: 1, Failed: true}); err != nil {
+			if err := report.add(path, File{Cases: 1, Failed: true}, maxFiles); err != nil {
 				return Report{}, err
 			}
 
@@ -321,7 +323,7 @@ func readLines(r io.Reader, maxBytes int64, maxLines int) (Report, error) {
 			return Report{}, fmt.Errorf("%w: line %d: %q is not whole milliseconds from 0 to %d (or \"-\" for a failed file)", ErrInvalidReport, line, field, timing.MaxDurationMS)
 		}
 
-		if err := report.add(path, File{Seconds: big.NewRat(ms, 1000), Cases: 1}); err != nil {
+		if err := report.add(path, File{Seconds: big.NewRat(ms, 1000), Cases: 1}, maxFiles); err != nil {
 			return Report{}, err
 		}
 	}
@@ -333,7 +335,11 @@ func readLines(r io.Reader, maxBytes int64, maxLines int) (Report, error) {
 	return report, nil
 }
 
-func (r *Report) add(path string, f File) error {
+func (r *Report) add(path string, f File, maxFiles int) error {
+	if _, exists := r.Files[path]; !exists && len(r.Files) >= maxFiles {
+		return fmt.Errorf("%w: more than %d files", ErrInvalidReport, maxFiles)
+	}
+
 	sum, ok := r.Files[path].Add(f)
 	if !ok {
 		return fmt.Errorf("%w: file %q adds up to more than %d ms", ErrInvalidReport, path, timing.MaxDurationMS)

@@ -557,6 +557,15 @@ func TestRecord(t *testing.T) {
 		},
 
 		{
+			name:     "an empty lines report file",
+			assigned: []string{"a.py"},
+			report:   "",
+			format:   "lines",
+			wantCode: 2,
+			wantMsg:  "contain no entries",
+		},
+
+		{
 			name:     "a report that is not XML",
 			assigned: []string{"a.py"},
 			report:   "not XML",

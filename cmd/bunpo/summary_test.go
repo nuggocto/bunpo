@@ -86,6 +86,29 @@ func TestSummaryCommand(t *testing.T) {
 		assertNotContains(t, stdout, "a|b.py", "lead|tick")
 	})
 
+	t.Run("control characters in paths are escaped in text output and neutralized in markdown", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTimings(t, dir, timing.File{
+			Run: 1,
+			Tests: map[string]timing.Entry{
+				"tests/\x1b[31mevil.py": {Samples: []int64{2000}, LastSeen: 1},
+			},
+		})
+
+		code, stdout, stderr := bunpoEnv(t, nil, "", "summary", "--dir", dir)
+		if code != 0 || stderr != "" {
+			t.Fatalf("summary text: code=%d stderr=%q", code, stderr)
+		}
+		if strings.Contains(stdout, "\x1b") {
+			t.Fatalf("raw ANSI escape leaked into summary stdout: %q", stdout)
+		}
+		assertContains(t, stdout, `"\x1b[31mevil.py"`[1:])
+
+		if got := mdCode("a\nb\rc"); strings.ContainsAny(got, "\r\n") {
+			t.Fatalf("mdCode retained line break: %q", got)
+		}
+	})
+
 	t.Run("flag validation and missing timings.json", func(t *testing.T) {
 		emptyDir := t.TempDir()
 		for _, tc := range []struct {
@@ -417,5 +440,42 @@ func TestQueueStatusStepSummaryAndFlaky(t *testing.T) {
 		got := string(readBytes(t, summaryPath))
 		assertContains(t, got, "`b-fail-1` (failed)", "| `tests/broken\\|file.py` | failed |", "| `tests/ok.py` | 4s |")
 		assertOrder(t, got, "#### Failed or unresolved", "`tests/broken\\|file.py`", "#### Slowest files", "`tests/ok.py`")
+	})
+
+	t.Run("status rejects leftover report-N.json in --dir", func(t *testing.T) {
+		srv, wc, _ := newTestQueueServer(t, nil, 0)
+		ctx := context.Background()
+		if _, err := wc.Init(ctx, queue.InitCommand{
+			BuildID:       "b-stale-rep",
+			RunnerID:      "r0",
+			Config:        queue.Config{Machines: 1, LeaseTTLMS: 10_000, BuildTimeoutMS: 60_000, MaxAttempts: 1, MaxBatch: 5},
+			Tests:         []string{"tests/ok.py"},
+			PredictionsMS: []*int64{nil},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		lease, err := wc.Lease(ctx, "b-stale-rep", queue.LeaseCommand{RunnerID: "r0", RequestID: "req-0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wc.Report(ctx, "b-stale-rep", queue.ReportCommand{
+			RunnerID: "r0", LeaseID: lease.LeaseID,
+			Results: []queue.ReportResult{{
+				AttemptID: lease.Attempts[0].AttemptID, TestIndex: 0, Generation: 1,
+				Outcome: queue.OutcomePassed, Timed: true, DurationMS: 100,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		dir := t.TempDir()
+		put(t, filepath.Join(dir, "report-1.json"), []byte(`{}`))
+		code, _, stderr := bunpoEnv(t, map[string]string{
+			"BUNPO_QUEUE_READ_TOKEN": e2eReadTok,
+		}, "", "--queue", srv.URL, "--build", "b-stale-rep", "--status", "--dir", dir)
+		if code != 1 {
+			t.Fatalf("status with stale report-1.json: code=%d; want 1\n%s", code, stderr)
+		}
+		assertContains(t, stderr, "report-1.json")
 	})
 }

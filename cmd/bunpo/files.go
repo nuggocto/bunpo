@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/nuggocto/bunpo/internal/split"
 	"github.com/nuggocto/bunpo/internal/timing"
@@ -266,9 +267,28 @@ func plural(n int, one, many string) string {
 	return many
 }
 
+// safePath returns s unchanged unless it contains a Unicode control character,
+// in which case it quotes s so paths cannot inject ANSI escapes or break
+// single-line logs and tables.
+func safePath(s string) string {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return strconv.Quote(s)
+		}
+	}
+
+	return s
+}
+
 // sample lists the first n items and counts the rest.
 func sample(items []string, n int) string {
-	shown := strings.Join(items[:min(n, len(items))], ", ")
+	k := min(n, len(items))
+	parts := make([]string, k)
+	for i := range k {
+		parts[i] = safePath(items[i])
+	}
+
+	shown := strings.Join(parts, ", ")
 	if len(items) > n {
 		shown += fmt.Sprintf(", and %d more", len(items)-n)
 	}

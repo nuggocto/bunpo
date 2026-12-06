@@ -5,8 +5,6 @@ package manifest
 import (
 	"encoding/hex"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/nuggocto/bunpo/internal/jsonfile"
 	"github.com/nuggocto/bunpo/internal/split"
@@ -187,15 +185,24 @@ func DecodeRunReport(data []byte) (RunReport, error) {
 	}
 
 	r := RunReport{Index: *raw.Index, Machines: *raw.Machines, RunID: *raw.RunID, Tests: make(timing.Report, len(raw.Tests))}
-	for _, id := range slices.Sorted(maps.Keys(raw.Tests)) {
-		o := raw.Tests[id]
+	var firstBadID string
+	var firstErr error
+	for id, o := range raw.Tests {
 		if err := jsonfile.Require(fmt.Sprintf("run report test %q", id),
 			jsonfile.Member{Name: "timed", Present: o.Timed != nil},
 			jsonfile.Member{Name: "ms", Present: o.MS != nil}); err != nil {
-			return RunReport{}, err
+			if firstErr == nil || id < firstBadID {
+				firstBadID, firstErr = id, err
+			}
+
+			continue
 		}
 
 		r.Tests[id] = timing.Observation{Timed: *o.Timed, MS: *o.MS}
+	}
+
+	if firstErr != nil {
+		return RunReport{}, firstErr
 	}
 
 	if err := r.validate(); err != nil {
@@ -273,18 +280,20 @@ func (r RunReport) validate() error {
 		return fmt.Errorf("%w: run report has more than %d tests", ErrInvalidFile, split.MaxTests)
 	}
 
-	for _, id := range slices.Sorted(maps.Keys(r.Tests)) {
-		if err := checkID("run report", id); err != nil {
-			return err
+	var firstBadID string
+	var firstErr error
+	for id, o := range r.Tests {
+		err := checkID("run report", id)
+		if err == nil && (o.MS < 0 || o.MS > timing.MaxDurationMS || (!o.Timed && o.MS != 0)) {
+			err = fmt.Errorf("%w: run report gives %q %d ms (timed %t)", ErrInvalidFile, id, o.MS, o.Timed)
 		}
 
-		o := r.Tests[id]
-		if o.MS < 0 || o.MS > timing.MaxDurationMS || (!o.Timed && o.MS != 0) {
-			return fmt.Errorf("%w: run report gives %q %d ms (timed %t)", ErrInvalidFile, id, o.MS, o.Timed)
+		if err != nil && (firstErr == nil || id < firstBadID) {
+			firstBadID, firstErr = id, err
 		}
 	}
 
-	return nil
+	return firstErr
 }
 
 func checkMachine(kind string, index, machines int) error {

@@ -82,16 +82,24 @@ func (endless) Read(p []byte) (int, error) {
 
 func TestReadStopsAtSizeLimit(t *testing.T) {
 	r := io.MultiReader(strings.NewReader("<testsuite>"), endless{})
-	_, err := read(r, FileAttribute, 1<<16)
+	_, err := read(r, FileAttribute, 1<<16, MaxFiles)
 	if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "over the size limit of 65536 bytes") {
 		t.Fatalf("error = %v; want the size limit", err)
+	}
+}
+
+func TestReadStopsAtFileLimit(t *testing.T) {
+	xmlInput := `<testsuite><testcase file="a.py" time="1"/><testcase file="a.py" time="2"/><testcase file="b.py" time="1"/><testcase file="c.py" time="1"/></testsuite>`
+	_, err := read(strings.NewReader(xmlInput), FileAttribute, MaxReportBytes, 2)
+	if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "more than 2 files") {
+		t.Fatalf("error = %v; want the file limit", err)
 	}
 }
 
 func TestReadLinesBounds(t *testing.T) {
 	t.Run("size limit", func(t *testing.T) {
 		r := strings.NewReader(strings.Repeat("a.py 1\n", 100))
-		_, err := readLines(r, 64, 1000)
+		_, err := readLines(r, 64, 1000, MaxFiles)
 		if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "over the size limit of 64 bytes") {
 			t.Fatalf("error = %v; want the size limit", err)
 		}
@@ -100,7 +108,7 @@ func TestReadLinesBounds(t *testing.T) {
 	t.Run("size limit beats bad data past the limit", func(t *testing.T) {
 		// Bytes past maxBytes must not be parsed and mask the size-limit error.
 		r := strings.NewReader(strings.Repeat("a.py 1\n", 10) + "not-a-valid-line\n")
-		_, err := readLines(r, 64, 10)
+		_, err := readLines(r, 64, 10, MaxFiles)
 		if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "over the size limit of 64 bytes") {
 			t.Fatalf("error = %v; want the size limit", err)
 		}
@@ -108,9 +116,17 @@ func TestReadLinesBounds(t *testing.T) {
 
 	t.Run("line limit", func(t *testing.T) {
 		r := strings.NewReader("a.py 1\nb.py 2\nc.py 3\n")
-		_, err := readLines(r, 1024, 2)
+		_, err := readLines(r, 1024, 2, MaxFiles)
 		if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "more than 2 lines") {
 			t.Fatalf("error = %v; want the line limit", err)
+		}
+	})
+
+	t.Run("file limit", func(t *testing.T) {
+		r := strings.NewReader("a.py 1\na.py 2\nb.py 1\nc.py 1\n")
+		_, err := readLines(r, 1024, 10, 2)
+		if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "more than 2 files") {
+			t.Fatalf("error = %v; want the file limit", err)
 		}
 	})
 }

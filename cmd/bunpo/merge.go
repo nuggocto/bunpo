@@ -66,10 +66,6 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, getenv func
 	}
 
 	merged, err := timing.Merge(base, runID, reports)
-	if errors.Is(err, timing.ErrAlreadyMerged) {
-		return finishAlreadyMerged(root, runID, decoded, con, getenv)
-	}
-
 	if errors.Is(err, timing.ErrInvalidReport) {
 		return checkFailed("%v", err)
 	}
@@ -103,7 +99,7 @@ func cmdMerge(args []string, _ io.Reader, _ io.Writer, con *console, getenv func
 
 	seen, timed, dropped := printMergeSummary(con, base, merged, runID, reports)
 	// One ranking serves both outputs: the stderr line shows its first few rows.
-	slowest := buildTimingSummary(seenInLastMerge(merged), max(maxStepSummaryRows, maxStderrSlowest))
+	slowest := buildTimingSummary(merged, max(maxStepSummaryRows, maxStderrSlowest), true)
 	if line := stderrSlowestLine(slowest); line != "" {
 		con.info("%s", line)
 	}

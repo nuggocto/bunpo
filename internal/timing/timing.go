@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -129,8 +128,8 @@ func (s *mergedRunsSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // decodeNonNullArray decodes a JSON array whose elements may not be null,
 // which encoding/json/v2 would otherwise decode as zero values. A null array
 // decodes as nil, for the caller to reject or accept. what names an element
-// in errors, and capHint is the usual largest length.
-func decodeNonNullArray[T any](dec *jsontext.Decoder, capHint int, what string) ([]T, error) {
+// in errors, and maxLen bounds the decoded length during streaming.
+func decodeNonNullArray[T any](dec *jsontext.Decoder, maxLen int, what string) ([]T, error) {
 	if dec.PeekKind() == 'n' {
 		_, err := dec.ReadToken()
 		return nil, err
@@ -145,8 +144,12 @@ func decodeNonNullArray[T any](dec *jsontext.Decoder, capHint int, what string) 
 		return nil, fmt.Errorf("expected array, got %s", tok.Kind())
 	}
 
-	out := make([]T, 0, capHint)
+	out := make([]T, 0, maxLen)
 	for dec.PeekKind() != ']' {
+		if len(out) >= maxLen {
+			return nil, fmt.Errorf("too many %ss; the limit is %d", what, maxLen)
+		}
+
 		if dec.PeekKind() == 'n' {
 			return nil, fmt.Errorf("%s cannot be null", what)
 		}
@@ -229,20 +232,34 @@ func Decode(data []byte) (File, error) {
 	}
 
 	tests := make(map[string]Entry, len(raw.Tests))
-	for _, id := range slices.Sorted(maps.Keys(raw.Tests)) {
-		e := raw.Tests[id]
-		if err := jsonfile.Require(fmt.Sprintf("%s test %q", kind, id),
+	var firstBadID string
+	var firstErr error
+	for id, e := range raw.Tests {
+		err := jsonfile.Require(fmt.Sprintf("%s test %q", kind, id),
 			jsonfile.Member{Name: "samples", Present: e.Samples != nil},
-			jsonfile.Member{Name: "last_seen", Present: e.LastSeen != nil}); err != nil {
-			return File{}, err
+			jsonfile.Member{Name: "last_seen", Present: e.LastSeen != nil})
+		if err != nil {
+			if firstErr == nil || id < firstBadID {
+				firstBadID, firstErr = id, err
+			}
+
+			continue
 		}
 
 		entry := Entry{Samples: []int64(e.Samples), LastSeen: *e.LastSeen}
 		if err := validateEntry(id, entry, run); err != nil {
-			return File{}, err
+			if firstErr == nil || id < firstBadID {
+				firstBadID, firstErr = id, err
+			}
+
+			continue
 		}
 
 		tests[id] = entry
+	}
+
+	if firstErr != nil {
+		return File{}, firstErr
 	}
 
 	return File{Run: run, MergedRuns: mergedRuns, Tests: tests}, nil
@@ -301,14 +318,17 @@ func (f File) validate() error {
 		return err
 	}
 
-	// Sorted, so a bad file always reports the same test.
-	for _, id := range slices.Sorted(maps.Keys(f.Tests)) {
-		if err := validateEntry(id, f.Tests[id], f.Run); err != nil {
-			return err
+	var firstBadID string
+	var firstErr error
+	for id, e := range f.Tests {
+		if err := validateEntry(id, e, f.Run); err != nil {
+			if firstErr == nil || id < firstBadID {
+				firstBadID, firstErr = id, err
+			}
 		}
 	}
 
-	return nil
+	return firstErr
 }
 
 func validateMergedRuns(runs []string, run int64) error {

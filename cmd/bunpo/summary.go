@@ -105,7 +105,7 @@ func cmdSummary(args []string, _ io.Reader, stdout io.Writer, con *console, _ fu
 		return fmt.Errorf("no %s in %s; run bunpo split, record, and merge first", timingsName, *dir)
 	}
 
-	data := buildTimingSummary(f, *top)
+	data := buildTimingSummary(f, *top, false)
 
 	var out string
 	if *format == "markdown" {
@@ -121,55 +121,59 @@ func cmdSummary(args []string, _ io.Reader, stdout io.Writer, con *console, _ fu
 	return nil
 }
 
+func compareSlowestFile(a, b slowestFile) int {
+	return cmp.Or(cmp.Compare(b.MedianMS, a.MedianMS), cmp.Compare(a.Path, b.Path))
+}
+
 // buildTimingSummary computes the top slowest timed files in f, ordered by
-// median duration descending then path ascending.
-func buildTimingSummary(f timing.File, top int) timingSummaryData {
-	all := make([]slowestFile, 0, len(f.Tests))
+// median duration descending then path ascending. When onlyLastRun is true, it
+// skips entries not seen in f.Run so renamed or deleted files do not head the
+// slowest list of runs that never ran them.
+func buildTimingSummary(f timing.File, top int, onlyLastRun bool) timingSummaryData {
+	slowest := make([]slowestFile, 0, min(max(top, 0), len(f.Tests)))
+	totalTests, timedTests := 0, 0
 	for path, e := range f.Tests {
+		if onlyLastRun && e.LastSeen != f.Run {
+			continue
+		}
+
+		totalTests++
 		med, ok := timing.Median(e.Samples)
 		if !ok {
 			continue
 		}
 
-		all = append(all, slowestFile{
+		timedTests++
+		if top <= 0 {
+			continue
+		}
+
+		cand := slowestFile{
 			Path:     path,
 			MedianMS: med,
 			MinMS:    slices.Min(e.Samples),
 			MaxMS:    slices.Max(e.Samples),
 			Samples:  len(e.Samples),
-		})
-	}
+		}
+		if len(slowest) == top && compareSlowestFile(cand, slowest[top-1]) >= 0 {
+			continue
+		}
 
-	slices.SortFunc(all, func(a, b slowestFile) int {
-		return cmp.Or(cmp.Compare(b.MedianMS, a.MedianMS), cmp.Compare(a.Path, b.Path))
-	})
+		pos, _ := slices.BinarySearchFunc(slowest, cand, compareSlowestFile)
+		if len(slowest) < top {
+			slowest = append(slowest, slowestFile{})
+		}
 
-	timed := len(all)
-	if len(all) > top {
-		all = all[:top]
+		copy(slowest[pos+1:], slowest[pos:])
+		slowest[pos] = cand
 	}
 
 	return timingSummaryData{
 		Run:        f.Run,
-		TotalTests: len(f.Tests),
-		TimedTests: timed,
-		Slowest:    all,
+		TotalTests: totalTests,
+		TimedTests: timedTests,
+		Slowest:    slowest,
 	}
-}
-
-// seenInLastMerge keeps only the tests the latest merge saw. A renamed or
-// deleted file keeps its old samples until it is pruned, and would otherwise
-// head the slowest list of runs that never ran it.
-func seenInLastMerge(f timing.File) timing.File {
-	tests := make(map[string]timing.Entry, len(f.Tests))
-	for id, e := range f.Tests {
-		if e.LastSeen == f.Run {
-			tests[id] = e
-		}
-	}
-
-	f.Tests = tests
-	return f
 }
 
 func buildQueueSummary(res queuerunner.StatusResult, top int) queueSummaryData {
@@ -275,7 +279,7 @@ func renderTimingSummaryText(data timingSummaryData) string {
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "  FILE\tMEDIAN\tRANGE\tSAMPLES")
 	for _, s := range data.Slowest {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\n", s.Path, formatMS(s.MedianMS), formatRange(s), s.Samples)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\n", safePath(s.Path), formatMS(s.MedianMS), formatRange(s), s.Samples)
 	}
 	_ = tw.Flush()
 
@@ -350,7 +354,7 @@ func renderQueueStepSummary(data queueSummaryData) string {
 		b.WriteString("| File | Attempts | History |\n")
 		b.WriteString("| --- | ---: | --- |\n")
 		for _, f := range data.Flaky {
-			fmt.Fprintf(&b, "| %s | %d | %s |\n", mdCodeCell(f.Path), f.Attempts, f.History)
+			fmt.Fprintf(&b, "| %s | %d | %s |\n", mdCodeCell(f.Path), f.Attempts, mdCell(f.History))
 		}
 		if rem := data.TotalFlaky - len(data.Flaky); rem > 0 {
 			fmt.Fprintf(&b, "\n_and %d more_\n", rem)
@@ -362,7 +366,7 @@ func renderQueueStepSummary(data queueSummaryData) string {
 		b.WriteString("| File | State | Attempts |\n")
 		b.WriteString("| --- | --- | ---: |\n")
 		for _, p := range data.Problems {
-			fmt.Fprintf(&b, "| %s | %s | %d |\n", mdCodeCell(p.Path), p.State, p.Generation)
+			fmt.Fprintf(&b, "| %s | %s | %d |\n", mdCodeCell(p.Path), mdCell(string(p.State)), p.Generation)
 		}
 		if rem := data.TotalProblems - len(data.Problems); rem > 0 {
 			fmt.Fprintf(&b, "\n_and %d more_\n", rem)
@@ -393,7 +397,7 @@ func stderrSlowestLine(data timingSummaryData) string {
 
 	parts := make([]string, len(slowest))
 	for i, s := range slowest {
-		parts[i] = s.Path + " " + formatMS(s.MedianMS)
+		parts[i] = safePath(s.Path) + " " + formatMS(s.MedianMS)
 	}
 
 	return "slowest: " + strings.Join(parts, ", ")
@@ -412,6 +416,13 @@ func stderrFlakyLine(flaky []queuerunner.FlakyTest) string {
 	return "flaky (passed on retry): " + sample(names, maxStderrFlaky)
 }
 
+var mdLineBreakReplacer = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// mdCell escapes pipes and line breaks for plain text inside a GFM table cell.
+func mdCell(s string) string {
+	return strings.ReplaceAll(mdLineBreakReplacer.Replace(s), "|", `\|`)
+}
+
 // mdCodeCell formats s as an inline code span safe inside a GFM table cell.
 // GFM splits table columns on "|" before parsing code spans, so pipes must be
 // escaped even inside backticks.
@@ -420,8 +431,10 @@ func mdCodeCell(s string) string {
 }
 
 // mdCode wraps s in a CommonMark code span using a fence longer than any
-// contiguous backtick run inside s.
+// contiguous backtick run inside s. Line breaks are neutralized so code spans
+// never split a GFM table row.
 func mdCode(s string) string {
+	s = mdLineBreakReplacer.Replace(s)
 	maxTicks, cur := 0, 0
 	for i := range len(s) {
 		if s[i] == '`' {

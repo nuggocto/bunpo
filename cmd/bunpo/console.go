@@ -83,7 +83,12 @@ func colorful(w io.Writer, getenv func(string) string) bool {
 }
 
 func (c *console) info(format string, a ...any) {
-	fmt.Fprintf(c.w, "bunpo: %s\n", fmt.Sprintf(format, a...))
+	msg := fmt.Sprintf(format, a...)
+	if c.github {
+		msg = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(msg)
+	}
+
+	fmt.Fprintf(c.w, "bunpo: %s\n", msg)
 }
 
 func (c *console) warn(format string, a ...any) {
