@@ -71,7 +71,13 @@ export class BuildIndex extends DurableObject<Env> {
         nextEntries.set(id, e);
       }
     }
-    nextEntries.set(entry.build_id, entry);
+
+    const incomingExpired = entry.expires_at_ms <= nowMS;
+    if (!incomingExpired) {
+      nextEntries.set(entry.build_id, entry);
+    } else if (this.entries.has(entry.build_id)) {
+      expired.push(entry.build_id);
+    }
 
     const evicted: string[] = [];
     if (nextEntries.size > MAX_INDEX_BUILDS) {
@@ -79,31 +85,43 @@ export class BuildIndex extends DurableObject<Env> {
       const keptSet = new Set(kept.map((e) => e.build_id));
       for (const id of Array.from(nextEntries.keys())) {
         if (!keptSet.has(id)) {
-          evicted.push(id);
+          if (this.entries.has(id)) {
+            evicted.push(id);
+          }
           nextEntries.delete(id);
         }
       }
     }
 
+    const shouldWriteIncoming = !incomingExpired && nextEntries.has(entry.build_id);
+    if (expired.length === 0 && evicted.length === 0 && !shouldWriteIncoming) {
+      return;
+    }
+
     this.ctx.storage.transactionSync(() => {
       if (expired.length > 0) {
         this.ctx.storage.sql.exec("DELETE FROM builds WHERE expires_at_ms <= ?", nowMS);
+        if (incomingExpired && this.entries.has(entry.build_id)) {
+          this.ctx.storage.sql.exec("DELETE FROM builds WHERE build_id = ?", entry.build_id);
+        }
       }
-      this.ctx.storage.sql.exec(
-        `INSERT OR REPLACE INTO builds (
-          build_id, verdict, created_at_ms, finished_at_ms,
-          test_count, failed_count, unresolved_count, has_conflicts, expires_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        entry.build_id,
-        entry.verdict,
-        entry.created_at_ms,
-        entry.finished_at_ms,
-        entry.test_count,
-        entry.failed_count,
-        entry.unresolved_count,
-        entry.has_conflicts ? 1 : 0,
-        entry.expires_at_ms,
-      );
+      if (shouldWriteIncoming) {
+        this.ctx.storage.sql.exec(
+          `INSERT OR REPLACE INTO builds (
+            build_id, verdict, created_at_ms, finished_at_ms,
+            test_count, failed_count, unresolved_count, has_conflicts, expires_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          entry.build_id,
+          entry.verdict,
+          entry.created_at_ms,
+          entry.finished_at_ms,
+          entry.test_count,
+          entry.failed_count,
+          entry.unresolved_count,
+          entry.has_conflicts ? 1 : 0,
+          entry.expires_at_ms,
+        );
+      }
       for (let i = 0; i < evicted.length; i++) {
         this.ctx.storage.sql.exec("DELETE FROM builds WHERE build_id = ?", evicted[i]!);
       }

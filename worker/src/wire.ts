@@ -76,7 +76,7 @@ export async function readBoundedUTF8Body(req: Request, maxBytes: number): Promi
       }
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         return {
           ok: false,
           error: wireErr(413, ErrCodePayloadTooLarge, `request body exceeds ${maxBytes} byte limit`),
@@ -117,7 +117,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function parseEnvelopeObject(raw: string, allowedKeys: readonly string[]): ParseResult<Record<string, unknown>> {
+function parseEnvelopeObject(raw: string, allowedKeys: ReadonlySet<string>): ParseResult<Record<string, unknown>> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -150,9 +150,8 @@ function parseEnvelopeObject(raw: string, allowedKeys: readonly string[]): Parse
     }
   }
 
-  const allowed = new Set(allowedKeys);
   for (const k of Object.keys(parsed)) {
-    if (!allowed.has(k)) {
+    if (!allowedKeys.has(k)) {
       return { ok: false, error: wireErr(400, ErrCodeInvalidRequest, `unknown member ${JSON.stringify(k)}`) };
     }
   }
@@ -216,12 +215,32 @@ function requireNullableInt(obj: Record<string, unknown>, key: string): ParseRes
   return { ok: true, value: v };
 }
 
-const INIT_KEYS = ["version", "runner_id", "machine_index", "config", "tests", "predictions_ms"] as const;
-const CONFIG_KEYS = ["machines", "lease_ttl_ms", "build_timeout_ms", "max_attempts", "max_batch"] as const;
-const LEASE_KEYS = ["version", "runner_id", "machine_index", "request_id"] as const;
-const HEARTBEAT_KEYS = ["version", "runner_id", "lease_id"] as const;
-const REPORT_KEYS = ["version", "runner_id", "lease_id", "results"] as const;
-const RESULT_KEYS = ["attempt_id", "test_index", "generation", "outcome", "timed", "duration_ms"] as const;
+const INIT_KEYS: ReadonlySet<string> = new Set([
+  "version",
+  "runner_id",
+  "machine_index",
+  "config",
+  "tests",
+  "predictions_ms",
+]);
+const CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "machines",
+  "lease_ttl_ms",
+  "build_timeout_ms",
+  "max_attempts",
+  "max_batch",
+]);
+const LEASE_KEYS: ReadonlySet<string> = new Set(["version", "runner_id", "machine_index", "request_id"]);
+const HEARTBEAT_KEYS: ReadonlySet<string> = new Set(["version", "runner_id", "lease_id"]);
+const REPORT_KEYS: ReadonlySet<string> = new Set(["version", "runner_id", "lease_id", "results"]);
+const RESULT_KEYS: ReadonlySet<string> = new Set([
+  "attempt_id",
+  "test_index",
+  "generation",
+  "outcome",
+  "timed",
+  "duration_ms",
+]);
 
 export function parseInitBody(buildID: string, raw: string): ParseResult<InitCommand> {
   const env = parseEnvelopeObject(raw, INIT_KEYS);
@@ -239,9 +258,8 @@ export function parseInitBody(buildID: string, raw: string): ParseResult<InitCom
   if (!isPlainObject(rawCfg)) {
     return { ok: false, error: wireErr(400, ErrCodeInvalidRequest, 'member "config" must be an object') };
   }
-  const cfgAllowed = new Set<string>(CONFIG_KEYS);
   for (const k of Object.keys(rawCfg)) {
-    if (!cfgAllowed.has(k)) {
+    if (!CONFIG_KEYS.has(k)) {
       return { ok: false, error: wireErr(400, ErrCodeInvalidRequest, `unknown config member ${JSON.stringify(k)}`) };
     }
   }
@@ -364,7 +382,6 @@ export function parseReportBody(raw: string): ParseResult<ReportCommand> {
     return { ok: false, error: wireErr(400, ErrCodeInvalidRequest, 'member "results" must be an array') };
   }
 
-  const resAllowed = new Set<string>(RESULT_KEYS);
   const results = new Array<ReportResult>(rawResults.length);
   for (let i = 0; i < rawResults.length; i++) {
     const item = rawResults[i];
@@ -372,7 +389,7 @@ export function parseReportBody(raw: string): ParseResult<ReportCommand> {
       return { ok: false, error: wireErr(400, ErrCodeInvalidRequest, `results[${i}] must be an object`) };
     }
     for (const k of Object.keys(item)) {
-      if (!resAllowed.has(k)) {
+      if (!RESULT_KEYS.has(k)) {
         return {
           ok: false,
           error: wireErr(400, ErrCodeInvalidRequest, `unknown member ${JSON.stringify(k)} in results[${i}]`),

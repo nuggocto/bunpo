@@ -244,7 +244,6 @@ function applyInitialized(s: State, atMS: number, d: InitializedData | undefined
     tests[i] = {
       index: i,
       path: d.tests[i]!,
-      predictedMS: d.predictions_ms[i]!,
       effectiveMS: eff[i]!,
       status: "pending",
       generation: 0,
@@ -700,15 +699,24 @@ function ensureRunner(s: State, runnerID: string, machineIndex: number | null, a
     lastLeaseID: 0,
   };
   s.runners.set(runnerID, r);
+  // Keep runnerOrder sorted by firstSeenMS asc, runnerID asc; arrivals are
+  // monotonic in practice, so inserting from the tail is O(1).
+  let i = s.runnerOrder.length;
   s.runnerOrder.push(runnerID);
-  s.runnerOrder.sort((a, b) => {
-    const ra = s.runners.get(a)!;
-    const rb = s.runners.get(b)!;
-    if (ra.firstSeenMS !== rb.firstSeenMS) {
-      return ra.firstSeenMS - rb.firstSeenMS;
+  while (i > 0) {
+    const prevID = s.runnerOrder[i - 1]!;
+    const prev = s.runners.get(prevID)!;
+    const cmp =
+      prev.firstSeenMS !== r.firstSeenMS
+        ? prev.firstSeenMS - r.firstSeenMS
+        : compareUTF8(prevID, runnerID);
+    if (cmp <= 0) {
+      break;
     }
-    return compareUTF8(a, b);
-  });
+    s.runnerOrder[i] = prevID;
+    i--;
+  }
+  s.runnerOrder[i] = runnerID;
   return r;
 }
 

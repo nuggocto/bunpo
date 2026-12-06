@@ -164,7 +164,6 @@ export interface HistoryRecord {
 export interface TestState {
   index: number;
   path: string;
-  predictedMS: number | null;
   effectiveMS: number;
   status: TestStatus;
   generation: number;

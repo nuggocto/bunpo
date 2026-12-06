@@ -48,7 +48,7 @@ async function serveDashboardIndex(request: Request, env: Env): Promise<Response
     return methodNotAllowed("GET, HEAD");
   }
 
-  const indexReq = new Request(new URL("/index.html", request.url), { method: request.method });
+  const indexReq = new Request(new URL("/", request.url), { method: request.method });
   const assetResp = await env.ASSETS.fetch(indexReq);
   if (!assetResp.ok) {
     return errorResponse(wireErr(404, ErrCodeNotFound, "not found"));

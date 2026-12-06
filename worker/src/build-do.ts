@@ -319,16 +319,12 @@ export class BuildDO extends DurableObject<Env> {
         unresolved_count: entry.unresolved_count,
       };
       if (this.state.initialized && this.state.buildID === entry.build_id) {
-        const hadRetries = this.indexRetryAttempts > 0;
         this.ensureSchema();
         this.ctx.storage.sql.exec(
           "INSERT OR REPLACE INTO meta (k, v) VALUES ('index_synced', ?)",
           JSON.stringify(synced),
         );
-        if (hadRetries) {
-          this.ctx.storage.sql.exec("DELETE FROM meta WHERE k = 'index_retry_attempts'");
-          this.indexRetryAttempts = 0;
-        }
+        this.resetIndexRetryAttempts();
         this.indexSynced = synced;
       }
       return true;
@@ -336,6 +332,14 @@ export class BuildDO extends DurableObject<Env> {
       this.lastIndexAttemptFailed = true;
       // Leave indexSynced at its last confirmed state; alarm backoff or next wake repairs it.
       return false;
+    }
+  }
+
+  private resetIndexRetryAttempts(): void {
+    if (this.indexRetryAttempts > 0) {
+      this.ensureSchema();
+      this.ctx.storage.sql.exec("DELETE FROM meta WHERE k = 'index_retry_attempts'");
+      this.indexRetryAttempts = 0;
     }
   }
 
@@ -373,7 +377,6 @@ export class BuildDO extends DurableObject<Env> {
       return;
     }
     const hadRetries = this.indexRetryAttempts > 0;
-    this.lastIndexAttemptMS = nowMS;
     this.ctx.waitUntil(
       this.trySyncIndex(nowMS).then(async (ok) => {
         if (ok && hadRetries) {
@@ -449,19 +452,25 @@ export class BuildDO extends DurableObject<Env> {
       throw err;
     }
 
-    this.nextSeq++;
-    for (let i = 0; i < events.length; i++) {
-      const ev = events[i]!;
-      applyEvent(this.state, ev, trustedInit && ev.type === "initialized" ? { trustedInit: true } : undefined);
-      if (ev.type === "leased" && ev.leased) {
-        this.deadlines.onGrant(ev.leased.lease_id, ev.leased.deadline_ms);
-      } else if (ev.type === "reported" && ev.reported?.close_lease) {
-        this.deadlines.onClose(ev.reported.lease_id);
-      } else if (ev.type === "expired" && ev.expired) {
-        this.deadlines.onClose(ev.expired.lease_id);
-      } else if (ev.type === "finalized") {
-        this.deadlines.clear();
+    try {
+      this.nextSeq++;
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i]!;
+        applyEvent(this.state, ev, trustedInit && ev.type === "initialized" ? { trustedInit: true } : undefined);
+        if (ev.type === "leased" && ev.leased) {
+          this.deadlines.onGrant(ev.leased.lease_id, ev.leased.deadline_ms);
+        } else if (ev.type === "reported" && ev.reported?.close_lease) {
+          this.deadlines.onClose(ev.reported.lease_id);
+        } else if (ev.type === "expired" && ev.expired) {
+          this.deadlines.onClose(ev.expired.lease_id);
+        } else if (ev.type === "finalized") {
+          this.deadlines.clear();
+        }
       }
+    } catch (err) {
+      this.schemaReady = false;
+      this.ctx.abort(err instanceof Error ? err.message : "state apply failed");
+      throw err;
     }
   }
 
@@ -514,6 +523,7 @@ export class BuildDO extends DurableObject<Env> {
     if (created) {
       await this.ctx.storage.setAlarm(this.state.deadlineMS);
     } else if (becameTerminal) {
+      this.resetIndexRetryAttempts();
       await this.ctx.storage.setAlarm((this.state.finishedAtMS || nowMS) + RETENTION_MS);
     }
 
@@ -633,6 +643,7 @@ export class BuildDO extends DurableObject<Env> {
         this.persistAndApply(out.events);
 
         const deleteAt = (this.state.finishedAtMS || nowMS) + RETENTION_MS;
+        this.resetIndexRetryAttempts();
         // Same synchronous turn as persistAndApply so alarm + finalization commit atomically.
         await this.ctx.storage.setAlarm(deleteAt);
 
@@ -643,10 +654,16 @@ export class BuildDO extends DurableObject<Env> {
       } else {
         if (this.needsIndexSync()) {
           const synced = await this.trySyncIndex(nowMS);
-          if (!synced) {
-            await this.scheduleIndexRetryAlarm(nowMS, this.state.deadlineMS);
+          const expected = this.expectedAlarmMS();
+          if (expected === null) {
             return;
           }
+          if (!synced) {
+            await this.scheduleIndexRetryAlarm(nowMS, expected);
+            return;
+          }
+          await this.ctx.storage.setAlarm(expected);
+          return;
         }
         await this.ctx.storage.setAlarm(this.state.deadlineMS);
       }
@@ -662,10 +679,16 @@ export class BuildDO extends DurableObject<Env> {
 
     if (this.needsIndexSync()) {
       const synced = await this.trySyncIndex(nowMS);
-      if (!synced) {
-        await this.scheduleIndexRetryAlarm(nowMS, deleteAt);
+      const expected = this.expectedAlarmMS();
+      if (expected === null) {
         return;
       }
+      if (!synced) {
+        await this.scheduleIndexRetryAlarm(nowMS, expected);
+        return;
+      }
+      await this.ctx.storage.setAlarm(expected);
+      return;
     }
     await this.ctx.storage.setAlarm(deleteAt);
   }

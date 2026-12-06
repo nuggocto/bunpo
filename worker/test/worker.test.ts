@@ -1,7 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, listDurableObjectIds, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { BuildDO, INDEX_RETRY_INTERVAL_MS, RETENTION_MS } from "../src/build-do.ts";
+import { BuildDO, INDEX_RETRY_INTERVAL_MS, MAX_INDEX_ALARM_RETRIES, RETENTION_MS } from "../src/build-do.ts";
+import { INDEX_NAME, MAX_INDEX_BUILDS } from "../src/index-core.ts";
 import workerEntry from "../src/index.ts";
 
 const WRITE_TOKEN = "test-write-token-0123456789abcdef";
@@ -1271,4 +1272,140 @@ describe("Cloudflare Worker auth, config, streaming bounds, and Durable Object l
       expect(checkParsed.deadline_ms).toBeGreaterThanOrEqual(promisedDeadline);
     },
   );
+
+  it("rejects non-JSON Content-Type with 400 invalid_request", async () => {
+    const resp = await exports.default.fetch("http://localhost/api/v1/builds/ct-bad/init", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${WRITE_TOKEN}`,
+        "Content-Type": "text/plain",
+      },
+      body: makeInitBody(),
+    });
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("invalid_request");
+  });
+
+  it("caps BuildIndex at 200 builds in SQLite and skips already-expired upserts", async () => {
+    const idx = env.BUILD_INDEX.get(env.BUILD_INDEX.idFromName(INDEX_NAME));
+    const now = 10_000_000;
+
+    // Insert 205 non-expired finished builds; oldest 5 must be evicted from both memory and SQLite.
+    for (let i = 0; i < MAX_INDEX_BUILDS + 5; i++) {
+      await idx.upsert(
+        {
+          build_id: `cap-${String(i).padStart(3, "0")}`,
+          verdict: "passed",
+          created_at_ms: now + i * 10,
+          finished_at_ms: now + i * 10 + 5,
+          test_count: 1,
+          failed_count: 0,
+          unresolved_count: 0,
+          has_conflicts: false,
+          expires_at_ms: now + 100_000,
+        },
+        now,
+      );
+    }
+
+    // Already-expired incoming entry must not enter memory or SQLite.
+    await idx.upsert(
+      {
+        build_id: "already-expired",
+        verdict: "passed",
+        created_at_ms: now + 99_000,
+        finished_at_ms: now + 99_001,
+        test_count: 1,
+        failed_count: 0,
+        unresolved_count: 0,
+        has_conflicts: false,
+        expires_at_ms: now - 1,
+      },
+      now,
+    );
+
+    const listed = await idx.list(now);
+    expect(listed.length).toBe(MAX_INDEX_BUILDS);
+    expect(listed.some((b) => b.build_id === "cap-000")).toBe(false);
+    expect(listed.some((b) => b.build_id === "already-expired")).toBe(false);
+    expect(listed.some((b) => b.build_id === `cap-${String(MAX_INDEX_BUILDS + 4).padStart(3, "0")}`)).toBe(true);
+
+    const sqlCount = await runInDurableObject(idx, async (_inst, state) => {
+      const row = state.storage.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM builds").one();
+      return row.c;
+    });
+    expect(sqlCount).toBe(MAX_INDEX_BUILDS);
+  });
+
+  it("resets index retry attempts when a running build becomes terminal and preserves retention alarm", async () => {
+    const bid = "terminal-retry-reset";
+    const stub = env.BUILD_DO.get(env.BUILD_DO.idFromName(bid));
+    let now = Date.now();
+
+    // Make BuildIndex fail from the start so running retries exhaust MAX_INDEX_ALARM_RETRIES.
+    await runInDurableObject(stub, async (inst: BuildDO) => {
+      const target = inst as unknown as { env: { BUILD_INDEX: unknown } };
+      target.env = {
+        ...target.env,
+        BUILD_INDEX: {
+          idFromName: () => "broken",
+          get: () => ({
+            upsert: async () => {
+              throw new Error("outage");
+            },
+          }),
+        },
+      };
+    });
+
+    const initR = await stub.init(
+      bid,
+      makeInitBody({
+        tests: ["only.py"],
+        predictions_ms: [100],
+        config: { machines: 1, lease_ttl_ms: 60_000, build_timeout_ms: 10_000_000, max_attempts: 1, max_batch: 1 },
+      }),
+      now,
+    );
+    expect(initR.status).toBe(200);
+
+    // Burn through remaining retry attempts while running.
+    for (let i = 1; i < MAX_INDEX_ALARM_RETRIES; i++) {
+      now += 60_000;
+      await stub.runAlarmAt(now);
+    }
+
+    const beforeFinish = await runInDurableObject(
+      stub,
+      async (inst: BuildDO) => (inst as unknown as { indexRetryAttempts: number }).indexRetryAttempts,
+    );
+    expect(beforeFinish).toBe(MAX_INDEX_ALARM_RETRIES);
+
+    // Finish the build while BuildIndex is still down: retry budget must reset so
+    // terminal sync gets a fresh retry alarm rather than jumping straight to +7d.
+    const leaseR = await stub.lease(
+      JSON.stringify({ version: 1, runner_id: "runner-a", machine_index: 0, request_id: "q1" }),
+      now,
+    );
+    const leaseID = (JSON.parse(leaseR.body) as { lease_id: number }).lease_id;
+    now += 100;
+    const repR = await stub.report(
+      JSON.stringify({
+        version: 1,
+        runner_id: "runner-a",
+        lease_id: leaseID,
+        results: [{ attempt_id: "0.1", test_index: 0, generation: 1, outcome: "passed", timed: true, duration_ms: 50 }],
+      }),
+      now,
+    );
+    expect(repR.status).toBe(200);
+
+    const afterFinish = await runInDurableObject(stub, async (inst: BuildDO, state) => ({
+      attempts: (inst as unknown as { indexRetryAttempts: number }).indexRetryAttempts,
+      alarm: await state.storage.getAlarm(),
+    }));
+    expect(afterFinish.attempts).toBe(1);
+    expect(afterFinish.alarm).toBe(now + INDEX_RETRY_INTERVAL_MS);
+  });
 });
