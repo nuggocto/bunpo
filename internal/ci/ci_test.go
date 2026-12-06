@@ -63,6 +63,8 @@ func TestDetectProviders(t *testing.T) {
 		{name: "GitHub Actions", vars: map[string]string{"GITHUB_ACTIONS": "true"}, wantRecognized: ci.ProviderGitHub},
 		{name: "Forgejo Actions", vars: map[string]string{"FORGEJO_ACTIONS": "true"}, wantRecognized: ci.ProviderForgejo},
 		{name: "Forgejo Actions with GitHub compat vars", vars: map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true"}, wantRecognized: ci.ProviderForgejo},
+		{name: "Gitea Actions", vars: map[string]string{"GITEA_ACTIONS": "true"}, wantRecognized: ci.ProviderGitea},
+		{name: "Gitea Actions with GitHub compat vars", vars: map[string]string{"GITEA_ACTIONS": "true", "GITHUB_ACTIONS": "true"}, wantRecognized: ci.ProviderGitea},
 		{name: "Woodpecker CI", vars: map[string]string{"CI": "woodpecker"}, wantRecognized: ci.ProviderWoodpecker},
 		{name: "Jenkins", vars: map[string]string{"JENKINS_URL": "https://ci.example.com/"}, wantRecognized: ci.ProviderJenkins},
 	}
@@ -221,6 +223,7 @@ func TestDetectRunIDProviders(t *testing.T) {
 		{name: "GitHub Actions", vars: map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "987654321"}, wantOK: true, wantProvider: ci.ProviderGitHub, wantVar: "GITHUB_RUN_ID", wantRaw: "987654321"},
 		{name: "Forgejo prefers FORGEJO_RUN_ID over GITHUB_RUN_ID", vars: map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true", "FORGEJO_RUN_ID": "fg-42", "GITHUB_RUN_ID": "gh-42"}, wantOK: true, wantProvider: ci.ProviderForgejo, wantVar: "FORGEJO_RUN_ID", wantRaw: "fg-42"},
 		{name: "Forgejo falls back to GITHUB_RUN_ID", vars: map[string]string{"FORGEJO_ACTIONS": "true", "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "gh-99"}, wantOK: true, wantProvider: ci.ProviderForgejo, wantVar: "GITHUB_RUN_ID", wantRaw: "gh-99"},
+		{name: "Gitea Actions uses GITHUB_RUN_ID", vars: map[string]string{"GITEA_ACTIONS": "true", "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "gt-77"}, wantOK: true, wantProvider: ci.ProviderGitea, wantVar: "GITHUB_RUN_ID", wantRaw: "gt-77"},
 		{name: "GitLab CI", vars: map[string]string{"GITLAB_CI": "true", "CI_PIPELINE_ID": "55512"}, wantOK: true, wantProvider: ci.ProviderGitLab, wantVar: "CI_PIPELINE_ID", wantRaw: "55512"},
 		{name: "Buildkite", vars: map[string]string{"BUILDKITE": "true", "BUILDKITE_BUILD_ID": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"}, wantOK: true, wantProvider: ci.ProviderBuildkite, wantVar: "BUILDKITE_BUILD_ID", wantRaw: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},
 		{name: "CircleCI", vars: map[string]string{"CIRCLECI": "true", "CIRCLE_WORKFLOW_ID": "f47ac10b-58cc-4372-a567-0e02b2c3d479"}, wantOK: true, wantProvider: ci.ProviderCircleCI, wantVar: "CIRCLE_WORKFLOW_ID", wantRaw: "f47ac10b-58cc-4372-a567-0e02b2c3d479"},

@@ -27,6 +27,7 @@ const (
 	ProviderCircleCI   Provider = "CircleCI"
 	ProviderGitHub     Provider = "GitHub Actions"
 	ProviderForgejo    Provider = "Forgejo Actions"
+	ProviderGitea      Provider = "Gitea Actions"
 	ProviderWoodpecker Provider = "Woodpecker CI"
 	ProviderJenkins    Provider = "Jenkins"
 )
@@ -179,11 +180,20 @@ var providers = []providerSpec{
 		runIDVars: []string{"FORGEJO_RUN_ID", "GITHUB_RUN_ID"},
 	},
 	{
-		// Forgejo runners also export GITHUB_ACTIONS=true for compatibility;
-		// exclude them so GitHub and Forgejo never collide.
+		// Gitea runners also export GITHUB_ACTIONS=true for compatibility;
+		// exclude Forgejo so Forgejo takes precedence if both are set.
+		provider: ProviderGitea,
+		match: func(g func(string) string) bool {
+			return g("GITEA_ACTIONS") == "true" && g("FORGEJO_ACTIONS") != "true"
+		},
+		runIDVars: []string{"GITHUB_RUN_ID"},
+	},
+	{
+		// Forgejo and Gitea runners also export GITHUB_ACTIONS=true for
+		// compatibility; exclude them so providers never collide.
 		provider: ProviderGitHub,
 		match: func(g func(string) string) bool {
-			return g("GITHUB_ACTIONS") == "true" && g("FORGEJO_ACTIONS") != "true"
+			return g("GITHUB_ACTIONS") == "true" && g("FORGEJO_ACTIONS") != "true" && g("GITEA_ACTIONS") != "true"
 		},
 		runIDVars: []string{"GITHUB_RUN_ID"},
 	},

@@ -333,8 +333,8 @@ func missingFlagHint(cmd string, p ci.Provider) string {
 		switch p {
 		case ci.ProviderGitHub:
 			return "on GitHub Actions, set BUNPO_TOTAL in the workflow's top-level env: so the plan and matrix jobs share it, or pass --total"
-		case ci.ProviderForgejo:
-			return "on Forgejo Actions, set BUNPO_TOTAL in the workflow's top-level env: so the plan and matrix jobs share it, or pass --total"
+		case ci.ProviderForgejo, ci.ProviderGitea:
+			return fmt.Sprintf("on %s, set BUNPO_TOTAL in the workflow's top-level env: so the plan and matrix jobs share it, or pass --total", p)
 		case ci.ProviderGitLab, ci.ProviderBuildkite, ci.ProviderCircleCI:
 			return fmt.Sprintf("pass --total or set BUNPO_TOTAL (bunpo plan ignores %s parallel job totals)", p)
 		default:
@@ -346,8 +346,8 @@ func missingFlagHint(cmd string, p ci.Provider) string {
 		switch p {
 		case ci.ProviderGitHub:
 			return "on GitHub Actions, set BUNPO_INDEX: ${{ strategy.job-index }} in the job env, or pass --index"
-		case ci.ProviderForgejo:
-			return "on Forgejo Actions, set BUNPO_INDEX in the job env, or pass --index"
+		case ci.ProviderForgejo, ci.ProviderGitea:
+			return fmt.Sprintf("on %s, set BUNPO_INDEX in the job env, or pass --index", p)
 		case ci.ProviderGitLab:
 			return `on GitLab CI, add "parallel: N" to the job, set BUNPO_INDEX, or pass --index`
 		case ci.ProviderBuildkite:
@@ -361,8 +361,8 @@ func missingFlagHint(cmd string, p ci.Provider) string {
 		switch p {
 		case ci.ProviderGitHub:
 			return "on GitHub Actions, set BUNPO_TOTAL: ${{ strategy.job-total }} in the job env, or pass --total"
-		case ci.ProviderForgejo:
-			return "on Forgejo Actions, set BUNPO_TOTAL in the job env, or pass --total"
+		case ci.ProviderForgejo, ci.ProviderGitea:
+			return fmt.Sprintf("on %s, set BUNPO_TOTAL in the job env, or pass --total", p)
 		case ci.ProviderGitLab:
 			return `on GitLab CI, add "parallel: N" to the job, set BUNPO_TOTAL, or pass --total`
 		case ci.ProviderBuildkite:
@@ -376,8 +376,8 @@ func missingFlagHint(cmd string, p ci.Provider) string {
 	switch p {
 	case ci.ProviderGitHub:
 		return "on GitHub Actions, set BUNPO_INDEX: ${{ strategy.job-index }} and BUNPO_TOTAL: ${{ strategy.job-total }} in the job env, or pass --index/--total"
-	case ci.ProviderForgejo:
-		return "on Forgejo Actions, set BUNPO_INDEX and BUNPO_TOTAL in the job env, or pass --index/--total"
+	case ci.ProviderForgejo, ci.ProviderGitea:
+		return fmt.Sprintf("on %s, set BUNPO_INDEX and BUNPO_TOTAL in the job env, or pass --index/--total", p)
 	case ci.ProviderGitLab:
 		return `on GitLab CI, add "parallel: N" to the job, set BUNPO_INDEX/BUNPO_TOTAL, or pass --index/--total`
 	case ci.ProviderBuildkite:

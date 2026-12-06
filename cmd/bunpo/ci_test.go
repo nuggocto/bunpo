@@ -446,6 +446,12 @@ func TestCITailoredHints(t *testing.T) {
 			wantSubs: []string{"--total is required", "Forgejo Actions", "BUNPO_INDEX", "BUNPO_TOTAL"},
 		},
 		{
+			name:     "Gitea Actions split hint beats GitHub compat var",
+			env:      map[string]string{"GITEA_ACTIONS": "true", "GITHUB_ACTIONS": "true"},
+			args:     []string{"split", "--dir", t.TempDir()},
+			wantSubs: []string{"--total is required", "Gitea Actions", "BUNPO_INDEX", "BUNPO_TOTAL"},
+		},
+		{
 			name:     "GitLab without parallel hint",
 			env:      map[string]string{"GITLAB_CI": "true", "CI_NODE_TOTAL": "1"},
 			args:     []string{"split", "--dir", t.TempDir()},
@@ -468,6 +474,12 @@ func TestCITailoredHints(t *testing.T) {
 			env:      map[string]string{"FORGEJO_ACTIONS": "true"},
 			args:     []string{"plan", "--dir", t.TempDir()},
 			wantSubs: []string{"--total is required", "Forgejo Actions", "top-level env:", "BUNPO_TOTAL"},
+		},
+		{
+			name:     "Gitea Actions plan hint",
+			env:      map[string]string{"GITEA_ACTIONS": "true", "GITHUB_ACTIONS": "true"},
+			args:     []string{"plan", "--dir", t.TempDir()},
+			wantSubs: []string{"--total is required", "Gitea Actions", "top-level env:", "BUNPO_TOTAL"},
 		},
 		{
 			name:     "generic missing index hint",

@@ -343,6 +343,7 @@ func benchmarkEnv() []string {
 			strings.HasPrefix(key, "BUILDKITE_"),
 			strings.HasPrefix(key, "CIRCLE"),
 			strings.HasPrefix(key, "FORGEJO_"),
+			strings.HasPrefix(key, "GITEA_"),
 			strings.HasPrefix(key, "WOODPECKER_"),
 			strings.HasPrefix(key, "CI_"),
 			key == "CI",
