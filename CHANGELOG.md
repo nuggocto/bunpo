@@ -3,7 +3,7 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
-## [Unreleased]
+## [v0.2.0] - 2026-12-07
 
 ### Upgrading from v0.1.x
 
@@ -219,7 +219,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
-[Unreleased]: https://github.com/nuggocto/bunpo/compare/v0.1.4...HEAD
+[v0.2.0]: https://github.com/nuggocto/bunpo/compare/v0.1.4...v0.2.0
 [v0.1.4]: https://github.com/nuggocto/bunpo/compare/v0.1.3...v0.1.4
 [v0.1.3]: https://github.com/nuggocto/bunpo/compare/v0.1.2...v0.1.3
 [v0.1.2]: https://github.com/nuggocto/bunpo/compare/v0.1.1...v0.1.2

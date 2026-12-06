@@ -32,7 +32,7 @@ on:
   pull_request:
 
 env:
-  BUNPO_VERSION: "v0.1.4"
+  BUNPO_VERSION: "v0.2.0"
   BUNPO_TOTAL: "4"
 
 defaults:
@@ -197,7 +197,7 @@ on:
   pull_request:
 
 env:
-  BUNPO_VERSION: "v0.1.4"
+  BUNPO_VERSION: "v0.2.0"
   BUNPO_TOTAL: "4"
 
 defaults:

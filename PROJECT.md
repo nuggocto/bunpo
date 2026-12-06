@@ -1,7 +1,7 @@
 ---
 tags: [go, project, product, bunpo, ci, testing, test-splitting, cli, developer-tools]
 created: 2026-11-11
-updated: 2026-11-28
+updated: 2026-12-07
 status: active
 license: Apache-2.0
 domain: bunpo.org
@@ -18,9 +18,10 @@ idle. Bunpō remembers how long each file took, deals them out longest first in
 whole milliseconds, and fails the build if two machines ever saw different lists
 or timings.
 
-**Current release:** `v0.1.4` (static CLI, self-hosted live queue with
-Cloudflare Worker, `bunpo-server`, and dashboard, GitHub Action, five runner
-guides, CLI reference, real-repo trials, and `bunpo.org`).
+**Current release:** `v0.2.0` (static CLI with CI env detection, run IDs, and
+`summary`, self-hosted live queue with Cloudflare Worker, `bunpo-server`, and
+dashboard, GitHub Action, thirteen runner guides, six CI platform guides, CLI
+reference, real-repo trials, and `bunpo.org`).
 
 **License and model:** Apache-2.0, free and open source forever. No paid SaaS, no
 accounts, no telemetry. Both the static splitter and the live queue are
@@ -49,8 +50,7 @@ meant to run on a team's own infrastructure.
 
 | Stage | Scope |
 | --- | --- |
-| Shipped (`v0.0.1`–`v0.1.4`) | `split`, `plan`, `record`, `merge`, `verify`, `version`, `--queue`, `--status`. Static file-level splitting from JUnit XML or two-column timings, assignment verification, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), five runner guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
-| Extensions (`0.2.0`) | CI env-var auto-detection, run IDs that `verify` and `merge` check, `$GITHUB_STEP_SUMMARY` and flaky-test summaries from timing history, more runner guides (`bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin, C#, Flutter and Dart), and Go package splitting with its guide. |
+| Shipped (`v0.0.1`–`v0.2.0`) | `split`, `plan`, `record`, `merge`, `verify`, `summary`, `version`, `--queue`, `--status`. Static file-level and Go package splitting from JUnit XML or two-column timings, assignment verification, CI env-var auto-detection, run IDs and `merged_runs` deduplication, `$GITHUB_STEP_SUMMARY` and flaky-test summaries, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), thirteen runner guides, six CI platform guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
 | Uneven suites, mixed runners and iOS (`0.3.0`) | Splitting inside a dominant test file, a speed factor per machine for runners of different speeds, and a Swift and iOS guide. |
 
 Bunpō decides which tests run where. In static mode it does not run tests, retry
@@ -380,37 +380,6 @@ tradeoffs:
   single-binary Go server next to their self-hosted runners?
 
 ## Roadmap
-
-### `0.2.0` — Polish and CLI extensions
-
-Practical improvements driven by real CI usage, in this order:
-
-1. Detect machine index and total automatically from CI environment variables
-   (GitHub Actions, GitLab CI, Woodpecker CI, Forgejo/Gitea Actions, Buildkite,
-   Jenkins, etc.) while keeping explicit flags as overrides, and publish tested
-   workflow guides for those CI systems alongside the GitHub Actions guides.
-   Where a CI system has no machine index variable, as on Jenkins, the flags
-   stay required.
-2. Give each run an ID, taken from the same CI environment variables (an
-   explicit flag overrides it), that `split` writes into the manifest and
-   `record` carries into the run report. `verify` and `merge` reject files from
-   another run, and `merge` refuses a run it has already merged. `merge` saves
-   the merged run's ID inside `timings.json`, in the same write as the timings,
-   so a merge that stops before deleting the reports is safe to retry. This
-   closes three ways an earlier report can still count today: a `merge` interrupted
-   between saving `timings.json` and deleting the reports, leftover files from
-   a failed run in a reused directory, and re-running a final job that already
-   saved its timings.
-3. Emit concise Markdown summaries (`$GITHUB_STEP_SUMMARY`) and local flaky-test /
-   slowest-file reports from `timings.json` and queue attempt history.
-4. Additional runner guides with golden reports and `guidecheck` coverage:
-   `bun test`, Cypress, Minitest, PHPUnit, Java and Kotlin (JUnit with Maven or
-   Gradle, one test class per unit, read with `--file-from classname`), C#
-   (`dotnet test` with the `JunitXml.TestLogger` package), and Flutter and Dart
-   (one test file per unit, with timings from the JSON reporter converted to
-   JUnit by the `junitreport` package or to a two-column timing file).
-5. Go support, where the unit is a package rather than a file, with a Go
-   guide. `scripts/dogfood.sh` already runs Bunpō's own tests this way.
 
 ### `0.3.0` — Uneven suites, mixed runners and iOS
 
