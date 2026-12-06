@@ -176,8 +176,9 @@ For each value, precedence is: **explicit flag > `BUNPO_*` > CI provider**. An e
 | GitLab CI | `GITLAB_CI=true` | `CI_NODE_INDEX` | `CI_NODE_TOTAL` | `CI_PIPELINE_ID` | `CI_NODE_INDEX` is 1-based (`1..CI_NODE_TOTAL`) and converted to 0-based. Shard detection is skipped when `CI_NODE_INDEX` is unset (non-parallel jobs always set `CI_NODE_TOTAL=1`). |
 | Buildkite | `BUILDKITE=true` | `BUILDKITE_PARALLEL_JOB` | `BUILDKITE_PARALLEL_JOB_COUNT` | `BUILDKITE_BUILD_ID` | 0-based; both index and total must be set on parallel steps. |
 | CircleCI | `CIRCLECI=true` | `CIRCLE_NODE_INDEX` | `CIRCLE_NODE_TOTAL` | `CIRCLE_WORKFLOW_ID` | 0-based; both index and total must be set. |
-| GitHub Actions | `GITHUB_ACTIONS=true` (when `FORGEJO_ACTIONS != true`) | — | — | `GITHUB_RUN_ID` | No attempt number, so "Re-run failed jobs" keeps one run ID across attempts. |
+| GitHub Actions | `GITHUB_ACTIONS=true` (when `FORGEJO_ACTIONS != true` and `GITEA_ACTIONS != true`) | — | — | `GITHUB_RUN_ID` | No attempt number, so "Re-run failed jobs" keeps one run ID across attempts. |
 | Forgejo Actions | `FORGEJO_ACTIONS=true` | — | — | `FORGEJO_RUN_ID` (fallback `GITHUB_RUN_ID`) | Takes precedence over `GITHUB_ACTIONS=true` exported for runner compatibility. |
+| Gitea Actions | `GITEA_ACTIONS=true` (when `FORGEJO_ACTIONS != true`) | — | — | `GITHUB_RUN_ID` | Takes precedence over `GITHUB_ACTIONS=true` exported for runner compatibility. |
 | Woodpecker CI | `CI=woodpecker` | — | — | `CI_PIPELINE_NUMBER` | Per-repository pipeline number. |
 | Jenkins | `JENKINS_URL` non-empty | — | — | `BUILD_TAG` | Shared across parallel/matrix stages in one build; internal spaces are allowed. |
 
@@ -194,7 +195,7 @@ Run ID caveats:
 - **Multiple merges in one CI run:** If a single workflow runs two sequential `bunpo merge` steps into the *same* `timings.json` (for example, unit tests followed by E2E tests sharing one cache), both inherit the same provider run ID and the second `merge` will skip as already merged. Pass distinct `--run-id` values (such as `"$GITHUB_RUN_ID-unit"` and `"$GITHUB_RUN_ID-e2e"`) or use separate caches.
 - **Residual windows without environment checks in `verify`/`merge`:** Because `verify` and `merge` check agreement across files rather than comparing against the current CI environment, two narrow reused-directory cases remain outside run-ID detection: (1) every shard failed before `split` so a complete stale set from an earlier *unmerged* failed run survives untouched, and (2) single-machine runs (`machines == 1`, including `--queue --status` if `--status` did not run to clear `report-0.json`). Clean `.bunpo/` between runs on persistent self-hosted runners if your workflow can reach `verify` or `merge` when zero shards ran `split`.
 
-On CI systems without built-in parallel index environment variables, set `BUNPO_INDEX` and `BUNPO_TOTAL` in the job environment (or set `BUNPO_TOTAL` at the workflow's top-level `env:` so an upfront `bunpo plan` job and the matrix jobs share it):
+On CI systems without built-in parallel index environment variables, set `BUNPO_INDEX` and `BUNPO_TOTAL` in the job environment (or set `BUNPO_TOTAL` at the workflow's top-level `env:` so an upfront `bunpo plan` job and the matrix jobs share it). Complete tested workflow guides live in [docs/ci/](ci/):
 
 - **GitHub Actions:**
   ```yaml
@@ -202,19 +203,19 @@ On CI systems without built-in parallel index environment variables, set `BUNPO_
     BUNPO_INDEX: ${{ strategy.job-index }}
     BUNPO_TOTAL: ${{ strategy.job-total }}
   ```
-- **Forgejo Actions:**
+- **Forgejo and Gitea Actions** ([docs/ci/forgejo.md](ci/forgejo.md)):
   ```yaml
   env:
     BUNPO_INDEX: ${{ matrix.shard }}
     BUNPO_TOTAL: "4"
   ```
-- **Woodpecker CI** (with a `matrix.SHARD` list):
+- **Woodpecker CI** ([docs/ci/woodpecker.md](ci/woodpecker.md), with a `matrix.SHARD` list):
   ```yaml
   environment:
     BUNPO_INDEX: ${SHARD}
     BUNPO_TOTAL: "4"
   ```
-- **Jenkins** (inside a declarative `matrix` with an `axis { name 'SHARD' ... }`, whose values are exposed as environment variables):
+- **Jenkins** ([docs/ci/jenkins.md](ci/jenkins.md), inside a declarative `matrix` with an `axis { name 'SHARD' ... }`, whose values are exposed as environment variables):
   ```groovy
   environment {
     BUNPO_INDEX = "${env.SHARD}"

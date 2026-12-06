@@ -52,11 +52,11 @@ and manual download from [releases](https://github.com/nuggocto/bunpo/releases)
 with `SHA256SUMS`. Releases start at `v0.0.3` and cover Linux, macOS and Windows
 on x86-64 and ARM64.
 
-The CLI has no GitHub Actions dependency and works on GitLab CI, Woodpecker CI,
-Forgejo/Gitea Actions, Buildkite, or any CI that runs a static binary: pass
-0-based `--index` and `--total` to `bunpo split`, pass `.bunpo/` files to a
-final job for `bunpo verify` and `bunpo merge`, and cache `.bunpo/timings.json`
-on your default branch.
+The CLI has no GitHub Actions dependency. It detects parallel shard variables
+automatically on GitLab CI, Buildkite, and CircleCI, and reads run IDs
+automatically on GitHub Actions, GitLab CI, Buildkite, CircleCI, Forgejo and
+Gitea Actions, Woodpecker CI, and Jenkins. See [docs/ci/](docs/ci/) for tested
+workflow guides on each CI platform.
 
 ## How it works
 
@@ -108,6 +108,7 @@ and [docs/queue-protocol.md](docs/queue-protocol.md) for setup and limits.
 - [docs/self-hosting.md](docs/self-hosting.md): deploying the Cloudflare Worker or `bunpo-server` behind TLS.
 - [docs/queue-protocol.md](docs/queue-protocol.md): live-queue HTTP protocol and state-machine specification.
 - [docs/guides/](docs/guides/): setup for each test runner (static and live queue).
+- [docs/ci/](docs/ci/): tested workflow guides for GitLab CI, Buildkite, CircleCI, Forgejo and Gitea Actions, Woodpecker CI, and Jenkins.
 - [docs/book.md](docs/book.md): how the code works, every command, file and
   rule.
 - [docs/benchmark.md](docs/benchmark.md): synthetic benchmark results and 50,000-test CLI timing.

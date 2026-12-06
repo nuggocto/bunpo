@@ -455,12 +455,13 @@ provider variables through an injected `getenv` function with no dependency on
 `internal/split` or `internal/queue` (callers pass `MaxMachines`). It recognizes
 GitLab CI (`GITLAB_CI=true`), Buildkite (`BUILDKITE=true`), and CircleCI
 (`CIRCLECI=true`) for shard indexes and totals, plus Forgejo Actions
-(`FORGEJO_ACTIONS=true`), GitHub Actions (`GITHUB_ACTIONS=true` when
-`FORGEJO_ACTIONS != true`), Woodpecker CI (`CI=woodpecker`), and Jenkins
-(`JENKINS_URL` non-empty). All seven providers supply a run ID automatically;
-Forgejo excludes GitHub and falls back from `FORGEJO_RUN_ID` to `GITHUB_RUN_ID`
-because Forgejo runners export `GITHUB_*` compatibility variables alongside
-`FORGEJO_ACTIONS=true`.
+(`FORGEJO_ACTIONS=true`), Gitea Actions (`GITEA_ACTIONS=true` when
+`FORGEJO_ACTIONS != true`), GitHub Actions (`GITHUB_ACTIONS=true` when neither
+Forgejo nor Gitea is set), Woodpecker CI (`CI=woodpecker`), and Jenkins
+(`JENKINS_URL` non-empty). All eight providers supply a run ID automatically;
+Forgejo and Gitea exclude GitHub because their runners export `GITHUB_*`
+compatibility variables alongside their own marker, and Forgejo falls back from
+`FORGEJO_RUN_ID` to `GITHUB_RUN_ID`.
 
 Each command resolves flags using `flag.FlagSet.Visit` so an explicit flag
 (including invalid values such as `--total 0`, `--index -1`, or `--run-id ""`)
