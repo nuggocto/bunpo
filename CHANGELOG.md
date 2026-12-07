@@ -3,6 +3,23 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [v0.2.1] - 2026-12-07
+
+### Upgrading from v0.2.0
+
+- `plan.json`, `manifest-<index>.json` and `report-<index>.json` move to version 3 to carry per-machine speed factors (`speed` / `speeds`). Every job in one run (`plan`, `split`, `record`, `verify`, `merge` and `--queue --status`) must use the same Bunpō version; a `v0.2.0` job fails on a version 3 file with `manifest version 3; this build reads version 2` (or `plan`, `run report`).
+- `timings.json` stays at version 2, so existing timing caches work without migration. If an existing cache already holds raw timings collected from mixed-speed machines, pick one machine class as speed `1` (for example `--speeds 1.6,1`) and keep that baseline; old mixed samples age out after five runs as the median window refills.
+
+### Added
+
+- Per-machine speed factors via `--speeds` and `BUNPO_SPEEDS` on `bunpo plan` and `bunpo split` (comma-separated positive decimals relative to a speed-`1` reference, such as `--speeds 1.6,1`, with optional spaces around commas). Dealing minimizes `(load + duration) / speed` in exact 128-bit integer arithmetic with no floats, and hashes canonical speeds into the split digest whenever any speed differs from `1` so `verify` catches mismatched scales. Default speed-`1` splits keep their exact previous digests.
+- Record-time speed normalization in `bunpo record`: timed files are multiplied by the machine's `speed` from `manifest-<index>.json` back to speed-`1` baseline units (rounded half-up once per file), so repeated mixed-speed runs stay balanced instead of dividing fast-machine durations twice.
+- Speed-aware summary output showing predicted finish times per machine and checking whether the longest file exceeds the fastest machine's proportional share (`largest / max(speeds) > total / sum(speeds)`).
+
+### Fixed
+
+- Remove an already-expired build from `BuildIndex`'s in-memory map as well as SQLite in the Cloudflare Worker when its final update arrives after retention, and cap `decideStatus` problem-list collection at 50 while scanning to match the Go server.
+
 ## [v0.2.0] - 2026-12-07
 
 ### Upgrading from v0.1.x
@@ -219,6 +236,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
+[v0.2.1]: https://github.com/nuggocto/bunpo/compare/v0.2.0...v0.2.1
 [v0.2.0]: https://github.com/nuggocto/bunpo/compare/v0.1.4...v0.2.0
 [v0.1.4]: https://github.com/nuggocto/bunpo/compare/v0.1.3...v0.1.4
 [v0.1.3]: https://github.com/nuggocto/bunpo/compare/v0.1.2...v0.1.3

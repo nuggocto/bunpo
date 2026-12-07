@@ -41,7 +41,7 @@ steps:
   - name: test
     image: python:3.13
     environment:
-      BUNPO_VERSION: "v0.2.0"
+      BUNPO_VERSION: "v0.2.1"
       BUNPO_INDEX: "${SHARD}"
       BUNPO_TOTAL: "4"
       BUNPO_STORE_PREFIX:
@@ -104,7 +104,7 @@ steps:
   - name: verify-and-merge
     image: python:3.13
     environment:
-      BUNPO_VERSION: "v0.2.0"
+      BUNPO_VERSION: "v0.2.1"
       BUNPO_STORE_PREFIX:
         from_secret: bunpo_store_prefix
     commands:

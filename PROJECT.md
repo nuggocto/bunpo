@@ -18,7 +18,7 @@ idle. Bunpō remembers how long each file took, deals them out longest first in
 whole milliseconds, and fails the build if two machines ever saw different lists
 or timings.
 
-**Current release:** `v0.2.0` (see [CHANGELOG.md](CHANGELOG.md) for shipped
+**Current release:** `v0.2.1` (see [CHANGELOG.md](CHANGELOG.md) for shipped
 features and [docs/book.md](docs/book.md) for the current implementation).
 
 **License and model:** Apache-2.0, free and open source forever. No paid SaaS, no
@@ -69,10 +69,14 @@ assignments; execution still belongs to the test runner. See
   the split, so every platform computes the same answer. One duration is at
   most 30 days, so a total of 200,000 of them fits in a 64-bit integer.
 - Deal the tests out longest first. Each test goes to the machine with the
-  least total time so far. On a tie between tests, the lower path goes first.
-  On a tie between machines, the one with fewer tests wins, then the lower
-  index. Without the test count, files recorded at 0 ms would all land on
-  machine 0, because its total never rises.
+  earliest predicted finish time after taking the test (`(load + duration) /
+  speed`, in exact 128-bit integer arithmetic with no floats; when all speeds
+  are 1, this reduces to the machine with the least total time so far). On a
+  tie between tests, the lower path goes first. On a tie between machines, the
+  smallest `(count + 1) / speed` wins (spreading zero-ms tests proportionally
+  to speed, and reducing to fewer tests when speeds are 1), then fewer tests,
+  then the lower index. Without the test count, files recorded at 0 ms would
+  all land on machine 0, because its total never rises.
 - The split uses recorded times as they are, zero included.
 - A test with no recorded time gets the median of the known times. With no
   history at all, every test counts as 0 ms, and the fewer-tests rule makes
@@ -85,10 +89,12 @@ assignments; execution still belongs to the test runner. See
   two samples and under-predict during the first runs.
 - The same list, the same timings and the same machine count always give the
   same split. This is the property everything else depends on.
-- Report the largest predicted file time and the average load per machine.
-  Warn when one file exceeds that average or some shards must be empty.
-  A 100-minute file and nine one-minute files cannot balance on two machines;
-  file-level scheduling cannot divide the dominant file.
+- Report the largest predicted file time and the predicted load or finish
+  range (with average load when all speeds are 1). Warn when one file exceeds
+  the fastest machine's proportional share (`largest / max(speeds) > total /
+  sum(speeds)`) or some shards must be empty. A 100-minute file and nine
+  one-minute files cannot balance on two identical machines; file-level
+  scheduling cannot divide the dominant file.
 
 A worked example to check by hand: six files taking 9, 7, 6, 5, 4 and 3
 minutes, on two machines. Splitting by name gives 22 and 12. Bunpō gives 9, 5
@@ -102,20 +108,24 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
 ### Verification of assignments
 
 - Each `split` writes a small manifest: the machine index, the machine count,
-  the list it was given, and a SHA-256 digest of everything the split depends
-  on.
+  the run ID, the machine's speed factor, the list it was given, and a SHA-256
+  digest of everything the split depends on.
 - The digest covers the split algorithm version, the machine count, the
+  canonical speed factors when any machine has a speed other than 1, the
   sorted input list, and the effective duration of each test: its median, or
   the fill-in value for a test with no history. Equal digests mean equal
-  splits. Two timing files that differ but give the same effective durations
-  produce the same digest, which is correct because the split is the same.
+  splits and the same record-time speed baseline. Two timing files that differ
+  but give the same effective durations produce the same digest, which is
+  correct because the split is the same.
 - The algorithm version is an integer, raised whenever a change could alter
   any split. A machine that downloaded a different Bunpō with a changed
   algorithm then shows a different digest.
-- The digest input is a version line, a machine-count line, then one record
+- The digest input is a version line, a machine-count line, an optional
+  `speeds <s0>,<s1>,...` line when any speed differs from 1, then one record
   per test in sorted order: the path, a NUL byte, the duration in decimal
-  milliseconds, and a newline. Paths cannot contain NUL and the line-based
-  input cannot carry a newline, so the encoding is unambiguous.
+  milliseconds, and a newline. Paths cannot contain NUL, the speeds line
+  contains no NUL, and the line-based input cannot carry a newline, so the
+  encoding is unambiguous.
 - `verify` reads every manifest. It fails unless all digests match, every
   index from 0 to the count minus one is present once, no test appears in two
   assigned lists, and their union equals the independently supplied canonical
@@ -148,8 +158,11 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
   takes when it runs. The live queue records such a file the same way.
 - JUnit writes times as decimal seconds. Convert them to milliseconds from the
   decimal text, rounding half up, and never through a float.
-- Add up a file's case times exactly and round once per file. Rounding each
-  case first turns a thousand 0.4 ms cases into 0 ms.
+- Add up a file's case times exactly, multiply by the machine's speed factor
+  from `manifest-<index>.json` (so timings from mixed-speed fleets stay on one
+  speed-1 baseline instead of dividing fast-machine durations twice), and round
+  half up once per file. Rounding each case first turns a thousand 0.4 ms cases
+  into 0 ms.
 - The timing file keeps the last five times per test and uses their median.
   One slow run does not reshuffle everything.
 - `merge` combines timing files from all machines and adds one to a run
@@ -369,15 +382,10 @@ tradeoffs:
 
 ## Roadmap
 
-### `0.3.0` — Uneven suites, mixed runners and iOS
+### `0.3.0` — Uneven suites and iOS
 
 - Splitting inside a single dominant test file for runners that can select
   individual tests.
-- A speed factor per machine in `plan`, so runners of different speeds, such
-  as x64 alongside ARM64, finish at about the same time without the live
-  queue. On a real Playwright suite split across two machines, the predicted
-  loads were equal, but the x64 machine finished in about 230 s and the ARM64
-  machine in about 375 s.
 - A Swift and iOS guide, tested on a real app: `swift test` for Swift
   packages, which writes xUnit XML itself, and `xcodebuild -only-testing` for
   apps, with JUnit from a converter such as `xcbeautify`. macOS runners cost

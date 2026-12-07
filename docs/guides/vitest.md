@@ -198,7 +198,7 @@ jobs:
 
 Change `machine: [0, 1, 2, 3]` to use more or fewer machines. The actions are
 shown by tag; if you pin `nuggocto/bunpo` to a commit SHA, also pass
-`with: version: v0.2.0` (matching that commit's tag) so the installed binary is
+`with: version: v0.2.1` (matching that commit's tag) so the installed binary is
 pinned too.
 
 ## Common setups
@@ -229,7 +229,7 @@ pinned too.
 
 ## Live queue
 
-Requires **Bunpō 0.1.0 or later**. If your machines have uneven speeds, start
+Requires **Bunpō 0.1.0 or later**. If your machines drift unpredictably in speed, start
 at different times, or can be preempted, run Bunpō in live-queue mode against
 `bunpo-server` or the Cloudflare Worker instead of static splitting. Prefer
 static splitting when machines are equal and start together, in repositories

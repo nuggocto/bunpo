@@ -147,7 +147,7 @@ jobs:
 
 Change `machine: [0, 1, 2, 3]` to use more or fewer machines. The actions are
 shown by tag; if you pin `nuggocto/bunpo` to a commit SHA, also pass
-`with: version: v0.2.0` (matching that commit's tag) so the installed binary is
+`with: version: v0.2.1` (matching that commit's tag) so the installed binary is
 pinned too.
 
 ## Common setups
@@ -204,11 +204,16 @@ pinned too.
   attempt. Either way, Bunpō takes the median of the last five runs so an
   occasional retry does not reshuffle the split, though a flaky spec that
   retries during a run will still make its machine finish later than predicted.
-- **Heterogeneous self-hosted runners.** Bunpō balances recorded file durations
-  assuming similar machines. If one self-hosted runner is faster than another
-  (for example x64 alongside ARM64) or starts late behind another job in the
-  queue, measured wall time will diverge even when predicted loads match. Track
-  the slowest shard's wall time separately from runner queue delay.
+- **Heterogeneous self-hosted runners.** By default Bunpō assumes similar
+  machines. If one self-hosted runner is consistently faster than another (for
+  example x64 alongside ARM64), pass `--speeds 1.6,1` (or set `BUNPO_SPEEDS`)
+  to `bunpo plan` or `bunpo split`; `record` scales each machine's timings back
+  to speed-1 units automatically so later runs stay balanced. Pick one machine
+  class as speed `1` and keep that baseline across runs, and avoid sharing the
+  same `timings.json` cache with unscaled runs on faster machines or with
+  `--queue --status` (which records raw wall times). If runners also start
+  minutes apart behind CI queues or drift unpredictably, use live-queue mode
+  below. Track the slowest shard's wall time separately from runner queue delay.
 - **Remove any existing sharding.** Drop Playwright's `--shard` flag before
   enabling Bunpō so the suite is not filtered twice.
 - **Busy queues, re-runs, and concurrent pushes (`bunpo plan`).** If another
@@ -223,7 +228,7 @@ pinned too.
 
 ## Live queue
 
-Requires **Bunpō 0.1.0 or later**. If your machines have uneven speeds, start
+Requires **Bunpō 0.1.0 or later**. If your machines drift unpredictably in speed, start
 at different times, or can be preempted, run Bunpō in live-queue mode against
 `bunpo-server` or the Cloudflare Worker instead of static splitting. Prefer
 static splitting when machines are equal and start together, in repositories

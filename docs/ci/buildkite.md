@@ -23,7 +23,7 @@ Save this as `.buildkite/pipeline.yml`:
 
 ```yaml
 env:
-  BUNPO_VERSION: "v0.2.0"
+  BUNPO_VERSION: "v0.2.1"
 
 steps:
   - label: "Test %n"
@@ -161,7 +161,7 @@ Then run the parallel workers and status step in `.buildkite/pipeline.yml`:
 
 ```yaml
 env:
-  BUNPO_VERSION: "v0.2.0"
+  BUNPO_VERSION: "v0.2.1"
 
 steps:
   - label: "Queue worker %n"
