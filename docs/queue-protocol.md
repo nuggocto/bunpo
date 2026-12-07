@@ -18,7 +18,7 @@ This document specifies the HTTP JSON protocol, the pure queue state machine, th
   - Unknown object members are rejected (`400 invalid_request`).
   - Missing required members are rejected (`400 invalid_request`). Nullable fields explicitly marked `| null` must still be present as keys.
   - On decode failure, check `"version"` when present so a mismatched protocol version fails with `400 unsupported_version` naming both the received version and `1`.
-  - Duplicate object keys are not part of the wire contract; servers may reject them (the Go server does via `encoding/json/v2`).
+  - Duplicate object keys, non-integer JSON number literals for integer fields (such as `1e2` or `100.0`), and malformed `Content-Type` parameters are not part of the wire contract; servers may reject them (the Go server rejects all three via `encoding/json/v2` and `mime.ParseMediaType`, while the Cloudflare Worker relies on `JSON.parse` and media-type splitting).
 - Every error response has the shape:
 
 ```json

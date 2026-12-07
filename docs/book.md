@@ -10,8 +10,8 @@ Both static mode (`split`, `plan`, `record`, `merge`, `verify`) and the
 self-hosted live queue (`--queue`, `--status`, `bunpo-server`, the Cloudflare
 Worker in `worker/`, and the shared dashboard) are implemented. A tag builds
 release binaries for `bunpo` and `bunpo-server`, `action.yml` installs `bunpo`
-in GitHub Actions, and [guides](guides/) cover pytest, Jest, Vitest, RSpec and
-Playwright. Bunpō's own CI splits its tests through all of it, and an external
+in GitHub Actions, [runner guides](guides/) cover thirteen test runners, and
+[CI guides](ci/) cover six CI platforms beyond GitHub Actions. Bunpō's own CI splits its tests through all of it, and an external
 GitHub Actions trial ran from the Playwright guide alone
 ([docs/trials/2026-11-22-souhib-github-actions-trial.md](trials/2026-11-22-souhib-github-actions-trial.md)).
 The website is live at [bunpo.org](https://bunpo.org).

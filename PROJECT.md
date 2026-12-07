@@ -18,10 +18,8 @@ idle. Bunpō remembers how long each file took, deals them out longest first in
 whole milliseconds, and fails the build if two machines ever saw different lists
 or timings.
 
-**Current release:** `v0.2.0` (static CLI with CI env detection, run IDs, and
-`summary`, self-hosted live queue with Cloudflare Worker, `bunpo-server`, and
-dashboard, GitHub Action, thirteen runner guides, six CI platform guides, CLI
-reference, real-repo trials, and `bunpo.org`).
+**Current release:** `v0.2.0` (see [CHANGELOG.md](CHANGELOG.md) for shipped
+features and [docs/book.md](docs/book.md) for the current implementation).
 
 **License and model:** Apache-2.0, free and open source forever. No paid SaaS, no
 accounts, no telemetry. Both the static splitter and the live queue are
@@ -35,7 +33,7 @@ meant to run on a team's own infrastructure.
   (`ci_split_tests`), or skip verification and multi-run medians (`split_tests`,
   `split-test`). None combine integer-only determinism, failure-time exclusion,
   assignment verification, manifest-checked recording, and real-runner tested
-  guides for pytest, Jest, Vitest, RSpec, and Playwright.
+  guides across thirteen runners and six CI platforms.
 - **CI vendors keep it to themselves.** CircleCI and Depot offer splitting inside
   their own platforms. Teams on GitHub Actions or self-hosted runners have nothing
   built in.
@@ -48,21 +46,18 @@ meant to run on a team's own infrastructure.
 
 ## Scope
 
-| Stage | Scope |
-| --- | --- |
-| Shipped (`v0.0.1`–`v0.2.0`) | `split`, `plan`, `record`, `merge`, `verify`, `summary`, `version`, `--queue`, `--status`. Static file-level and Go package splitting from JUnit XML or two-column timings, assignment verification, CI env-var auto-detection, run IDs and `merged_runs` deduplication, `$GITHUB_STEP_SUMMARY` and flaky-test summaries, free self-hosted live queue (`bunpo --queue`, Cloudflare Workers + Durable Objects server, standalone `bunpo-server`, shared dashboard, HTTP protocol spec), cross-compiled binaries, GitHub Action (`nuggocto/bunpo@v0`), thirteen runner guides, six CI platform guides, CLI reference, benchmarks, real-repo trials, and `bunpo.org`. |
-| Uneven suites, mixed runners and iOS (`0.3.0`) | Splitting inside a dominant test file, a speed factor per machine for runners of different speeds, and a Swift and iOS guide. |
-
 Bunpō decides which tests run where. In static mode it does not run tests, retry
 them, start machines, or replace a CI system. The live queue coordinates retryable
-assignments; execution still belongs to the test runner.
+assignments; execution still belongs to the test runner. See
+[docs/book.md](docs/book.md) for everything shipped through `v0.2.0` and
+[Roadmap](#roadmap) below for what remains.
 
 ## Core rules
 
 ### The split
 
-- The input is a list of test identifiers, one per line. In the first build an
-  identifier is a file path.
+- The input is a list of test identifiers, one per line (file paths, or Go
+  package paths).
 - Use repository-relative identifiers with `/` separators. Convert native Windows separators at input; reject literal backslashes in POSIX filenames rather than reinterpreting them.
 - Drop `.` and empty components. Reject an identifier that is empty, absolute,
   starts with a Windows drive, contains a `..` component, contains a NUL, a
@@ -203,7 +198,7 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
   warning.
 - With no reports, `record` writes an empty run report, but only when the
   machine's share was empty.
-- Golden reports from pytest, Jest, Vitest, RSpec and Playwright come from the real runners. A
+- Golden reports for the supported runners come from the real runners. A
   script in `testdata/` runs each one, at a pinned version, on a small sample
   suite, and its output is committed. CI reads the committed files and installs
   no runner.
@@ -274,18 +269,11 @@ run, so both matter.
 
 ### Package layout
 
-```text
-cmd/bunpo/               subcommands, flags, files, messages and exit codes
-internal/split/          sort, deal out, digest; plain functions
-internal/timing/         the timing file, median, merge, pruning
-internal/junit/          bounded JUnit XML and two-column report reading
-internal/manifest/       manifests, plans, run reports and the verify check
-internal/jsonfile/       strict versioned-JSON encoding and decoding
-```
-
-`internal/split` takes a list and a map of durations and returns lists. It
-reads no files and no environment variables, so the whole algorithm is tested
-as plain functions.
+See [docs/book.md](docs/book.md#architecture) for the current directory tree and
+one-way import graph. Pure core packages (`internal/split`, `internal/queue`,
+and the rest of the core) take plain values and read no files or environment
+variables, so the algorithms and state machine are tested directly and driven by
+the deterministic simulator.
 
 ### Verification
 
@@ -303,7 +291,7 @@ as plain functions.
 - A report where one case in a file failed: `record` writes no time for that
   file in that run and keeps its earlier times.
 - Fuzz the JUnit reader and the timing-file reader with bounded input.
-- Golden tests for real reports from pytest, Jest, Vitest, RSpec and Playwright, kept
+- Golden tests for real reports from the supported runners, kept
   in the repository.
 - An end-to-end test that runs the built binary as eight processes and then
   `verify`, once clean and once with one machine given a stale timing file.
@@ -311,7 +299,7 @@ as plain functions.
   verification passes with that label, while the missing-report check fails.
   Exercise a dominant file and empty shards without asserting a 10% balance.
 - CI runs `gofmt`, `go vet`, Staticcheck, `govulncheck` and `go test -race`.
-  Bunpō splits its own tests once it can.
+  Bunpō splits its own tests in CI.
 
 ## Initial limits
 
