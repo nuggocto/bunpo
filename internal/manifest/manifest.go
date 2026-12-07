@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	FormatVersion = 2
+	FormatVersion = 3
 	MaxFileBytes  = 64 << 20
 )
 
@@ -23,6 +23,7 @@ type Manifest struct {
 	Index    int
 	Machines int
 	RunID    string
+	Speed    string   // canonical decimal speed factor ("1" by default)
 	Digest   string   // lowercase hex
 	Tests    []string // byte order
 }
@@ -31,6 +32,7 @@ type Manifest struct {
 type Plan struct {
 	Machines int
 	RunID    string
+	Speeds   []string // canonical decimal speed factor per machine
 	Digest   string
 	Shards   [][]string
 }
@@ -53,6 +55,7 @@ type manifestJSON struct {
 	Index    *int     `json:"index"`
 	Machines *int     `json:"machines"`
 	RunID    *string  `json:"run_id"`
+	Speed    *string  `json:"speed"`
 	Digest   *string  `json:"digest"`
 	Tests    []string `json:"tests"`
 }
@@ -61,6 +64,7 @@ type planJSON struct {
 	Version  int64      `json:"version"`
 	Machines *int       `json:"machines"`
 	RunID    *string    `json:"run_id"`
+	Speeds   []string   `json:"speeds"`
 	Digest   *string    `json:"digest"`
 	Shards   [][]string `json:"shards"`
 }
@@ -83,11 +87,14 @@ func (p *planJSON) FileVersion() int64     { return p.Version }
 func (r *reportJSON) FileVersion() int64   { return r.Version }
 
 func EncodeManifest(m Manifest) ([]byte, error) {
+	if m.Speed == "" {
+		m.Speed = split.UnitSpeed.Text
+	}
 	if err := m.validate(); err != nil {
 		return nil, err
 	}
 
-	return jsonfile.Encode("manifest", manifestJSON{FormatVersion, &m.Index, &m.Machines, &m.RunID, &m.Digest, nonNil(m.Tests)}, MaxFileBytes)
+	return jsonfile.Encode("manifest", manifestJSON{FormatVersion, &m.Index, &m.Machines, &m.RunID, &m.Speed, &m.Digest, nonNil(m.Tests)}, MaxFileBytes)
 }
 
 func DecodeManifest(data []byte) (Manifest, error) {
@@ -100,13 +107,14 @@ func DecodeManifest(data []byte) (Manifest, error) {
 		jsonfile.Member{Name: "index", Present: raw.Index != nil},
 		jsonfile.Member{Name: "machines", Present: raw.Machines != nil},
 		jsonfile.Member{Name: "run_id", Present: raw.RunID != nil},
+		jsonfile.Member{Name: "speed", Present: raw.Speed != nil},
 		jsonfile.Member{Name: "digest", Present: raw.Digest != nil},
 		jsonfile.Member{Name: "tests", Present: raw.Tests != nil})
 	if err != nil {
 		return Manifest{}, err
 	}
 
-	m := Manifest{Index: *raw.Index, Machines: *raw.Machines, RunID: *raw.RunID, Digest: *raw.Digest, Tests: raw.Tests}
+	m := Manifest{Index: *raw.Index, Machines: *raw.Machines, RunID: *raw.RunID, Speed: *raw.Speed, Digest: *raw.Digest, Tests: raw.Tests}
 	if err := m.validate(); err != nil {
 		return Manifest{}, err
 	}
@@ -115,6 +123,12 @@ func DecodeManifest(data []byte) (Manifest, error) {
 }
 
 func EncodePlan(p Plan) ([]byte, error) {
+	if p.Speeds == nil && p.Machines >= 1 && p.Machines <= split.MaxMachines {
+		p.Speeds = make([]string, p.Machines)
+		for i := range p.Speeds {
+			p.Speeds[i] = split.UnitSpeed.Text
+		}
+	}
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
@@ -124,7 +138,7 @@ func EncodePlan(p Plan) ([]byte, error) {
 		shards[i] = nonNil(s)
 	}
 
-	return jsonfile.Encode("plan", planJSON{FormatVersion, &p.Machines, &p.RunID, &p.Digest, shards}, MaxFileBytes)
+	return jsonfile.Encode("plan", planJSON{FormatVersion, &p.Machines, &p.RunID, p.Speeds, &p.Digest, shards}, MaxFileBytes)
 }
 
 func DecodePlan(data []byte) (Plan, error) {
@@ -136,6 +150,7 @@ func DecodePlan(data []byte) (Plan, error) {
 	err := jsonfile.Require("plan",
 		jsonfile.Member{Name: "machines", Present: raw.Machines != nil},
 		jsonfile.Member{Name: "run_id", Present: raw.RunID != nil},
+		jsonfile.Member{Name: "speeds", Present: raw.Speeds != nil},
 		jsonfile.Member{Name: "digest", Present: raw.Digest != nil},
 		jsonfile.Member{Name: "shards", Present: raw.Shards != nil})
 	if err != nil {
@@ -148,7 +163,7 @@ func DecodePlan(data []byte) (Plan, error) {
 		}
 	}
 
-	p := Plan{Machines: *raw.Machines, RunID: *raw.RunID, Digest: *raw.Digest, Shards: raw.Shards}
+	p := Plan{Machines: *raw.Machines, RunID: *raw.RunID, Speeds: raw.Speeds, Digest: *raw.Digest, Shards: raw.Shards}
 	if err := p.validate(); err != nil {
 		return Plan{}, err
 	}
@@ -221,6 +236,10 @@ func (m Manifest) validate() error {
 		return err
 	}
 
+	if err := checkSpeed("manifest", m.Speed); err != nil {
+		return err
+	}
+
 	if err := checkDigest("manifest", m.Digest); err != nil {
 		return err
 	}
@@ -235,6 +254,16 @@ func (p Plan) validate() error {
 
 	if err := checkRunID("plan", p.RunID); err != nil {
 		return err
+	}
+
+	if len(p.Speeds) != p.Machines {
+		return fmt.Errorf("%w: plan has %d speeds for %d machines", ErrInvalidFile, len(p.Speeds), p.Machines)
+	}
+
+	for i, s := range p.Speeds {
+		if err := checkSpeed(fmt.Sprintf("plan speed %d", i), s); err != nil {
+			return err
+		}
 	}
 
 	if err := checkDigest("plan", p.Digest); err != nil {
@@ -315,6 +344,15 @@ func checkRunID(kind, id string) error {
 
 	if err := timing.ValidateRunID(id); err != nil {
 		return fmt.Errorf("%w: %s has invalid run ID %q: %v", ErrInvalidFile, kind, id, err)
+	}
+
+	return nil
+}
+
+func checkSpeed(kind, s string) error {
+	parsed, err := split.ParseSpeed(s)
+	if err != nil || parsed.Text != s {
+		return fmt.Errorf("%w: %s has invalid speed %q", ErrInvalidFile, kind, s)
 	}
 
 	return nil

@@ -319,9 +319,10 @@ failed write leaves the previous file intact. Every member of every format,
 nested entries included, is required: a missing `index` would otherwise read
 as machine 0, and a missing `ms` in a run report would record 0 ms.
 
-- **`split --index N --total M`** reads the test list from standard input,
+- **`split --index N --total M [--speeds S,...]`** reads the test list from standard input,
   one path per line, LF or CRLF. On Windows it reads `\` as a separator. It
-  splits with `timings.json` when there is one and prints machine N's share.
+  splits with `timings.json` when there is one (scaling target loads by
+  `--speeds` or `BUNPO_SPEEDS` when given) and prints machine N's share.
   As soon as it knows N, before checking any other flag, it deletes machine
   N's `manifest-N.json` and `report-N.json` from any earlier attempt, and it
   writes the new manifest only once the whole list is written. A failure
@@ -329,16 +330,19 @@ as machine 0, and a missing `ms` in a run report would record 0 ms.
   discovery command that found nothing would otherwise pass with no tests
   run. A carriage return counts only as part of CRLF; a lone one stays in the
   identifier, which then fails the identifier rules.
-  The summary gives the range and average of predicted loads and the longest
-  file, and warns about a dominant file and empty shards.
-- **`plan --total M`** removes any leftover `plan.json` before checking its
-  flags, splits once for every machine, and writes the new `plan.json`.
+  The summary gives the predicted load range and average (or predicted finish
+  range across speeds when `--speeds` is set) plus the longest file, and warns
+  about a dominant file and empty shards.
+- **`plan --total M [--speeds S,...]`** removes any leftover `plan.json` before checking its
+  flags, splits once for every machine (applying `--speeds` or `BUNPO_SPEEDS` when given), and writes the new `plan.json`.
   **`split --index N --plan`** then takes machine N's share from the plan
-  instead of standard input. Every manifest carries the plan's digest, so
+  instead of standard input (passing `--speeds` explicitly with `--plan` exits 2; an inherited `BUNPO_SPEEDS` from a shared workflow `env:` is ignored). Every manifest carries the plan's digest, so
   `verify` works the same either way.
 - **`record --index N REPORT...`** removes any leftover `report-N.json` as
   soon as it knows N, before any other check. It then reads machine N's test
-  reports (see below) and writes the new `report-N.json`.
+  reports (see below), scales timed files by the machine's `speed` from
+  `manifest-N.json` back to speed-1 baseline units (rounding half-up once per
+  file), and writes the new `report-N.json`.
   It needs this machine's manifest and validates `--path-prefix` upfront. With
   no reports it writes an empty run report, but only when the share was empty.
 - **`merge`** reads every `report-*.json` in a fresh directory holding only the
@@ -698,24 +702,38 @@ stay two identifiers.
 
 ## The split
 
-`split.Split(inv, durations, machines)` returns a `Plan`:
+`split.Split(inv, durations, machines)` calls `split.SplitWeighted(inv, durations, machines, nil)` and returns a `Plan`:
 
 ```text
-split(inventory, durations, machines)
+split(inventory, durations, machines, speeds)
+  canonicalize each speed as an exact positive decimal (default: "1")
+  derive GCD-reduced integer weights for exact ratio comparisons
   for each test
     effective = its recorded duration, zero included
                 or FillMS when it has none
   sort tests by effective duration, longest first
     equal durations keep byte order of path
   for each test in that order
-    target = the machine with the least load
-             on equal load, the one with fewer tests
-             then the lower index
+    target = the machine minimizing (load + effective) / speed
+             on a tie, smallest (count + 1) / speed
+             on a tie, fewest tests, then lower index
     give the test to target
   list each machine's tests in byte order
   digest = SHA-256 of the version, the machine count,
+           optional canonical speeds when any speed differs from 1,
            and every path with its effective duration
 ```
+
+Speed factors (`--speeds` or `BUNPO_SPEEDS`, parsed by `split.ParseSpeeds`) are
+comma-separated positive decimals relative to a speed-1 reference machine (up
+to 6 decimal places, `<= 1,000,000`, optional spaces around commas). All ratio
+comparisons use exact 128-bit unsigned multiplication (`math/bits.Mul64`) in a
+single unified loop, so no floating-point arithmetic takes part in the split
+and uniform speed-1 splits reduce algebraically to least load, then fewest
+tests, then lower index. Because `record` multiplies observed durations by each
+machine's speed from `manifest-<index>.json` back to speed-1 baseline units,
+timings recorded on a faster machine are never divided by speed twice on
+subsequent runs.
 
 `FillMS` is the median of the known durations of tests in the inventory.
 `Split` ignores durations for tests outside it. With no known durations at
@@ -729,17 +747,21 @@ PROJECT.md's worked example has files of 9, 7, 6, 5, 4 and 3 minutes on two
 machines. The split gives 9 + 5 + 3 to one and 7 + 6 + 4 to the other, 17
 minutes each.
 
-Schedulers call this method longest processing time first. Its largest load
-is at most four thirds of the best possible split of the same durations.
+Schedulers call this method longest processing time first. On identical
+machines its largest load is at most four thirds of the best possible split of
+the same durations; on machines with different speeds its weighted makespan is
+at most five thirds of the optimum (Friesen 1987; Kovács 2010 tightened the
+bound to about 1.58).
 
 | Field or method | Meaning |
 | --- | --- |
 | `Tests`, `Durations` | The canonical list and each test's effective duration, by index |
-| `Shards`, `Loads` | Each machine's tests and predicted total |
+| `Shards`, `Loads`, `Speeds` | Each machine's tests, baseline duration total, and canonical speed factor |
 | `Unknown`, `FillMS` | How many tests had no recorded duration, and the value they got |
 | `Digest` | See below |
 | `TotalMS()`, `LargestMS()` | Sum of all loads; the longest single test |
-| `Dominant()` | One test is longer than the average load, so no split can balance |
+| `DefaultSpeeds()` | Whether every machine has the default speed factor of `1` |
+| `Dominant()` | One test exceeds the fastest machine's proportional share (`largest / max(speeds) > total / sum(speeds)`) |
 | `EmptyShards()` | Machines with no tests |
 
 ### The digest
@@ -749,10 +771,15 @@ The digest is SHA-256 over these bytes:
 ```text
 bunpo split <AlgorithmVersion>\n
 machines <machine count>\n
+speeds <s0>,<s1>,...\n          only when any speed differs from 1
 <path>\x00<effective ms>\n        one line per test, in byte order
 ```
 
-Equal digests mean equal splits. Two timing files that differ but give the
+Because every test line contains a NUL byte and the `speeds` line does not, the
+encoding stays unambiguous while keeping default speed-1 splits byte-for-byte
+identical to unweighted digests. Including the canonical decimal speeds (for
+example `1.6,1`) ensures machines agree on both the split and the speed-1
+recording baseline. Equal digests mean equal splits. Two timing files that differ but give the
 same effective durations produce the same digest, and that is right, because
 the split is the same. `AlgorithmVersion` is 1. Raise it with any change that
 could alter a split, so machines on different versions disagree loudly
@@ -1017,8 +1044,12 @@ missing timings. It checks that every input test lands on exactly one machine,
 that recorded durations reach the plan unchanged, that loads add up, and that
 shuffling the input changes nothing.
 
-An exhaustive search finds the best split for 500 small random cases. The
-test fails if the split's largest load ever exceeds four thirds of it.
+An exhaustive search finds the best split for 500 small random cases on
+identical machines (asserting `3 * LPT <= 4 * optimum`) and another 500 small
+random cases with heterogeneous speeds (asserting `3 * LPT <= 5 * optimum`). A
+closed-loop CLI test runs eight consecutive `plan`, `split --plan`, simulated
+mixed-speed execution, `record`, `verify`, and `merge` rounds on a `2,1` fleet
+to verify that record-time speed scaling prevents drift.
 
 Two tests pin exact bytes: the timing file's JSON and the digest input. If
 either fails, the format changed, and the change needs a new version number.

@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/nuggocto/bunpo/internal/ci"
+	"github.com/nuggocto/bunpo/internal/split"
 )
 
 type sourceKind int
@@ -152,6 +153,63 @@ func runIDNote(r resolvedString) string {
 	default:
 		return ""
 	}
+}
+
+type resolvedSpeeds struct {
+	values []split.Speed
+	raw    string
+	set    bool
+	source sourceKind
+}
+
+func resolveSpeeds(flagSet bool, flagVal string, env ci.Env, tot resolvedInt) (resolvedSpeeds, error) {
+	var raw string
+	var src sourceKind
+	var label string
+
+	switch {
+	case flagSet:
+		if flagVal == "" {
+			return resolvedSpeeds{}, fmt.Errorf("--speeds must not be empty")
+		}
+		raw, src, label = flagVal, sourceFlag, "--speeds"
+
+	case env.BunpoSpeeds.Set:
+		raw, src, label = env.BunpoSpeeds.Raw, sourceBunpoEnv, ci.EnvSpeeds
+
+	default:
+		return resolvedSpeeds{}, nil
+	}
+
+	vals, err := split.ParseSpeeds(raw)
+	if err != nil {
+		return resolvedSpeeds{}, fmt.Errorf("%s: %w", label, err)
+	}
+
+	if len(vals) != tot.value {
+		return resolvedSpeeds{}, fmt.Errorf("%s has %d %s, but %s",
+			label, len(vals), plural(len(vals), "value", "values"), tot.label())
+	}
+
+	return resolvedSpeeds{
+		values: vals,
+		raw:    raw,
+		set:    true,
+		source: src,
+	}, nil
+}
+
+func speedsNote(r resolvedSpeeds, speeds []split.Speed) string {
+	if !r.set || len(speeds) == 0 {
+		return ""
+	}
+
+	formatted := split.FormatSpeeds(speeds)
+	if r.source == sourceBunpoEnv {
+		return fmt.Sprintf(", speeds %s (from %s)", formatted, ci.EnvSpeeds)
+	}
+
+	return fmt.Sprintf(", speeds %s", formatted)
 }
 
 func visitedFlags(fs *flag.FlagSet) map[string]bool {

@@ -58,7 +58,7 @@ Trust boundary:
 
 ### When to use the live queue vs. static splitting
 
-Dynamic batching starts the test runner once per leased batch instead of once per machine. Use static splitting (`bunpo split` / `verify`) when machines are identical and start together, or on fork pull requests that do not receive secrets. Use the live queue when runners differ in speed, start at different times behind CI queues, or can be preempted or killed mid-run.
+Dynamic batching starts the test runner once per leased batch instead of once per machine. Use static splitting (`bunpo split` / `verify`, with `--speeds` if your runners have known fixed speed ratios such as x64 alongside ARM64) when machines start together, or on fork pull requests that do not receive secrets. Use the live queue when runner speeds drift unpredictably, machines start at different times behind CI queues, or runners can be preempted or killed mid-run.
 
 ## 3. Identifiers and limits
 

@@ -13,10 +13,11 @@ import (
 )
 
 func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("split", "split [--index N] [--total M] [--dir DIR] [--plan] [--run-id ID] < tests.txt", con)
+	fs := newFlags("split", "split [--index N] [--total M] [--speeds S,...] [--dir DIR] [--plan] [--run-id ID] < tests.txt", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	indexFlag := fs.Int("index", 0, "this machine's index, from 0 to total-1 (from BUNPO_INDEX or CI env if unset)")
 	totalFlag := fs.Int("total", 0, "number of machines (from BUNPO_TOTAL or CI env if unset; optional with --plan)")
+	speedsFlag := fs.String("speeds", "", "comma-separated relative speed per machine, e.g. 1.6,1 (from BUNPO_SPEEDS if unset)")
 	fromPlan := fs.Bool("plan", false, "take this machine's share from plan.json instead of stdin")
 	runIDFlag := fs.String("run-id", "", "identifier for this CI run (from BUNPO_RUN_ID or CI env if unset)")
 
@@ -75,6 +76,18 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 		return fs.fail("%s must be from 0 to %d (%s)", idx.indexLabel(), tot.value-1, tot.label())
 	}
 
+	if *fromPlan && visited["speeds"] {
+		return fs.fail("--speeds cannot be used with --plan; pass --speeds to bunpo plan instead")
+	}
+
+	var speeds resolvedSpeeds
+	if !*fromPlan {
+		speeds, err = resolveSpeeds(visited["speeds"], *speedsFlag, env, tot)
+		if err != nil {
+			return fs.fail("%v", err)
+		}
+	}
+
 	root, err := openDir(*dir, !*fromPlan)
 	if err != nil {
 		return err
@@ -85,7 +98,7 @@ func cmdSplit(args []string, stdin io.Reader, stdout io.Writer, con *console, ge
 	if *fromPlan {
 		m, err = shareFromPlan(root, *dir, idx, tot, runID, con)
 	} else {
-		m, err = shareFromList(root, *dir, stdin, idx, tot, runID, con)
+		m, err = shareFromList(root, *dir, stdin, idx, tot, speeds, runID, con)
 	}
 
 	if err != nil {
@@ -130,24 +143,35 @@ func printTests(stdout io.Writer, ids []string) error {
 	return w.Flush()
 }
 
-func shareFromList(root *os.Root, dir string, stdin io.Reader, idx, tot resolvedInt, runID resolvedString, con *console) (manifest.Manifest, error) {
-	p, found, err := splitList(root, dir, stdin, tot.value, con)
+func shareFromList(root *os.Root, dir string, stdin io.Reader, idx, tot resolvedInt, speeds resolvedSpeeds, runID resolvedString, con *console) (manifest.Manifest, error) {
+	p, found, err := splitList(root, dir, stdin, tot.value, speeds.values, con)
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
 
 	shard := p.Shards[idx.value]
+	machineSpeed := p.Speeds[idx.value]
 	predicted := ""
 	if found && p.Unknown < len(p.Tests) {
-		predicted = ", predicted " + formatMS(p.Loads[idx.value])
+		if fin, ok := split.PredictedFinishMS(p.Loads[idx.value], machineSpeed); ok {
+			predicted = ", predicted " + formatMS(fin)
+		} else {
+			predicted = ", assigned " + formatMS(p.Loads[idx.value])
+		}
 	}
 
-	con.info("machine %d of %d%s gets %d of %d tests%s%s", idx.value, tot.value, sourceNote(idx, tot), len(shard), len(p.Tests), predicted, runIDNote(runID))
+	sNote := ""
+	if !p.DefaultSpeeds() {
+		sNote = speedsNote(speeds, p.Speeds)
+	}
+
+	con.info("machine %d of %d%s gets %d of %d tests%s%s%s", idx.value, tot.value, sourceNote(idx, tot), len(shard), len(p.Tests), predicted, sNote, runIDNote(runID))
 
 	return manifest.Manifest{
 		Index:    idx.value,
 		Machines: tot.value,
 		RunID:    runID.value,
+		Speed:    machineSpeed.Text,
 		Digest:   manifest.HexDigest(p.Digest),
 		Tests:    shard,
 	}, nil
@@ -181,15 +205,21 @@ func shareFromPlan(root *os.Root, dir string, idx, tot resolvedInt, runID resolv
 	}
 
 	shard := p.Shards[idx.value]
-	con.info("machine %d of %d%s gets %d tests from %s%s", idx.value, p.Machines, sourceNote(idx, tot), len(shard), planName, runIDNote(runID))
+	machineSpeed := p.Speeds[idx.value]
+	speedSuffix := ""
+	if machineSpeed != split.UnitSpeed.Text {
+		speedSuffix = fmt.Sprintf(", speed %s", machineSpeed)
+	}
+	con.info("machine %d of %d%s gets %d tests from %s%s%s", idx.value, p.Machines, sourceNote(idx, tot), len(shard), planName, speedSuffix, runIDNote(runID))
 
-	return manifest.Manifest{Index: idx.value, Machines: p.Machines, RunID: runID.value, Digest: p.Digest, Tests: shard}, nil
+	return manifest.Manifest{Index: idx.value, Machines: p.Machines, RunID: runID.value, Speed: machineSpeed, Digest: p.Digest, Tests: shard}, nil
 }
 
 func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("plan", "plan [--total M] [--dir DIR] [--run-id ID] < tests.txt", con)
+	fs := newFlags("plan", "plan [--total M] [--speeds S,...] [--dir DIR] [--run-id ID] < tests.txt", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	totalFlag := fs.Int("total", 0, "number of machines (from BUNPO_TOTAL if unset)")
+	speedsFlag := fs.String("speeds", "", "comma-separated relative speed per machine, e.g. 1.6,1 (from BUNPO_SPEEDS if unset)")
 	runIDFlag := fs.String("run-id", "", "identifier for this CI run (from BUNPO_RUN_ID or CI env if unset)")
 
 	if err := fs.parse(args); err != nil {
@@ -225,18 +255,29 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return fs.fail("--total is required; %s", missingFlagHint("plan", env.Recognized))
 	}
 
+	speeds, err := resolveSpeeds(visited["speeds"], *speedsFlag, env, tot)
+	if err != nil {
+		return fs.fail("%v", err)
+	}
+
 	root, err := openDir(*dir, true)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 
-	p, _, err := splitList(root, *dir, stdin, tot.value, con)
+	p, _, err := splitList(root, *dir, stdin, tot.value, speeds.values, con)
 	if err != nil {
 		return err
 	}
 
-	plan := manifest.Plan{Machines: tot.value, RunID: runID.value, Digest: manifest.HexDigest(p.Digest), Shards: p.Shards}
+	plan := manifest.Plan{
+		Machines: tot.value,
+		RunID:    runID.value,
+		Speeds:   split.SpeedTexts(p.Speeds),
+		Digest:   manifest.HexDigest(p.Digest),
+		Shards:   p.Shards,
+	}
 	data, err := manifest.EncodePlan(plan)
 	if err != nil {
 		return err
@@ -246,13 +287,18 @@ func cmdPlan(args []string, stdin io.Reader, _ io.Writer, con *console, getenv f
 		return err
 	}
 
-	con.info("planned %d tests across %d machines%s in %s%s", len(p.Tests), tot.value, sourceNote(resolvedInt{}, tot), planName, runIDNote(runID))
+	sNote := ""
+	if !p.DefaultSpeeds() {
+		sNote = speedsNote(speeds, p.Speeds)
+	}
+
+	con.info("planned %d tests across %d machines%s%s in %s%s", len(p.Tests), tot.value, sourceNote(resolvedInt{}, tot), sNote, planName, runIDNote(runID))
 	return nil
 }
 
 // splitList reads the test list and the timing file, splits, and prints a
 // summary. It reports whether a timing file existed.
-func splitList(root *os.Root, dir string, stdin io.Reader, total int, con *console) (split.Plan, bool, error) {
+func splitList(root *os.Root, dir string, stdin io.Reader, total int, speeds []split.Speed, con *console) (split.Plan, bool, error) {
 	inv, err := readInventory(stdin)
 	if err != nil {
 		return split.Plan{}, false, err
@@ -263,7 +309,7 @@ func splitList(root *os.Root, dir string, stdin io.Reader, total int, con *conso
 		return split.Plan{}, false, err
 	}
 
-	p, err := split.Split(inv, timings.Durations(), total)
+	p, err := split.SplitWeighted(inv, timings.Durations(), total, speeds)
 	if err != nil {
 		return split.Plan{}, false, err
 	}
@@ -289,13 +335,38 @@ func printSummary(con *console, p split.Plan, found bool, dir string) {
 
 	if hasKnown && len(p.Tests) > 0 {
 		longest := safePath(p.Tests[slices.Index(p.Durations, p.LargestMS())])
-		average := formatMS(p.TotalMS() / int64(p.Machines))
 
-		con.info("predicted machine loads from %s to %s, average %s; longest file %s at %s",
-			formatMS(slices.Min(p.Loads)), formatMS(slices.Max(p.Loads)), average, longest, formatMS(p.LargestMS()))
+		if p.DefaultSpeeds() {
+			average := formatMS(p.TotalMS() / int64(p.Machines))
+			con.info("predicted machine loads from %s to %s, average %s; longest file %s at %s",
+				formatMS(slices.Min(p.Loads)), formatMS(slices.Max(p.Loads)), average, longest, formatMS(p.LargestMS()))
 
-		if p.Dominant() {
-			con.warn("%s alone takes longer than the average machine load; splitting by file cannot balance this suite", longest)
+			if p.Dominant() {
+				con.warn("%s alone takes longer than the average machine load; splitting by file cannot balance this suite", longest)
+			}
+		} else {
+			finishes := make([]int64, p.Machines)
+			allOK := true
+			for m := range p.Machines {
+				fin, ok := split.PredictedFinishMS(p.Loads[m], p.Speeds[m])
+				if !ok {
+					allOK = false
+					break
+				}
+				finishes[m] = fin
+			}
+
+			if allOK {
+				con.info("predicted finish from %s to %s (speeds %s); longest file %s at %s",
+					formatMS(slices.Min(finishes)), formatMS(slices.Max(finishes)), split.FormatSpeeds(p.Speeds), longest, formatMS(p.LargestMS()))
+			} else {
+				con.info("assigned baseline times from %s to %s (speeds %s); longest file %s at %s",
+					formatMS(slices.Min(p.Loads)), formatMS(slices.Max(p.Loads)), split.FormatSpeeds(p.Speeds), longest, formatMS(p.LargestMS()))
+			}
+
+			if p.Dominant() {
+				con.warn("%s alone exceeds the fastest machine's share of the suite; splitting by file cannot balance this suite", longest)
+			}
 		}
 	}
 

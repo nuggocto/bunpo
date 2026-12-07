@@ -127,7 +127,16 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return err
 	}
 
-	report, failed, skipped := runReport(m, files)
+	speed, err := split.ParseSpeed(m.Speed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", manifestName(idx.value), err)
+	}
+
+	report, failed, skipped, err := runReport(m, speed, files)
+	if err != nil {
+		return err
+	}
+
 	data, err := manifest.EncodeRunReport(report)
 	if err != nil {
 		return err
@@ -138,6 +147,9 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 	}
 
 	summary := fmt.Sprintf("recorded %d %s for machine %d%s", len(files), plural(len(files), "file", "files"), idx.value, sourceNote(idx, resolvedInt{}))
+	if !speed.IsUnit() {
+		summary += fmt.Sprintf(" (scaled by speed %s to speed-1 baseline)", speed.Text)
+	}
 	if failed > 0 {
 		summary += fmt.Sprintf("; %d had failures and %s %s earlier times",
 			failed, plural(failed, "keeps", "keep"), plural(failed, "its", "their"))
@@ -225,12 +237,14 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 
 // runReport turns report totals into observations and counts the files that
 // record no time: those with a failure, and those whose every case was
-// skipped. A skipped file's few milliseconds say nothing about how long it
-// takes when it runs, and the live queue records such a file untimed too.
-func runReport(m manifest.Manifest, files map[string]junit.File) (report manifest.RunReport, failed, skipped int) {
+// skipped. Timed files are multiplied by the machine's speed factor (in exact
+// rational arithmetic, rounded half-up once per file) so timings from faster
+// or slower machines are stored on one speed-1 baseline.
+func runReport(m manifest.Manifest, speed split.Speed, files map[string]junit.File) (report manifest.RunReport, failed, skipped int, err error) {
 	report = manifest.RunReport{Index: m.Index, Machines: m.Machines, RunID: m.RunID, Tests: make(timing.Report, len(files))}
 
-	for id, f := range files {
+	for _, id := range slices.Sorted(maps.Keys(files)) {
+		f := files[id]
 		switch {
 		case f.Failed:
 			report.Tests[id] = timing.Observation{}
@@ -241,11 +255,18 @@ func runReport(m manifest.Manifest, files map[string]junit.File) (report manifes
 			skipped++
 
 		default:
-			report.Tests[id] = timing.Observation{Timed: true, MS: f.MS()}
+			ms, ok := f.ScaledMS(speed.Num, speed.Den)
+			if !ok {
+				return manifest.RunReport{}, 0, 0, fmt.Errorf(
+					"%s scaled by speed %s exceeds %d ms; use speed 1 for your reference machine (for example --speeds 1.6,1)",
+					safePath(id), speed.Text, timing.MaxDurationMS,
+				)
+			}
+			report.Tests[id] = timing.Observation{Timed: true, MS: ms}
 		}
 	}
 
-	return report, failed, skipped
+	return report, failed, skipped, nil
 }
 
 // readReports adds up every report per canonical identifier, so

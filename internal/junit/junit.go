@@ -64,17 +64,33 @@ var maxSeconds = big.NewRat(timing.MaxDurationMS, 1000)
 
 // MS rounds the total to whole milliseconds, half up.
 func (f File) MS() int64 {
+	ms, _ := f.ScaledMS(1, 1)
+	return ms
+}
+
+// ScaledMS multiplies the exact total by num/den (with num > 0, den > 0) and
+// rounds once to whole milliseconds, half up. It reports false if the scaled
+// result exceeds timing.MaxDurationMS.
+func (f File) ScaledMS(num, den int64) (int64, bool) {
 	if f.Seconds == nil {
-		return 0
+		return 0, true
 	}
 
 	ms := new(big.Rat).Mul(f.Seconds, big.NewRat(1000, 1))
+	if num != den {
+		ms.Mul(ms, big.NewRat(num, den))
+	}
+
 	q, r := new(big.Int).QuoRem(ms.Num(), ms.Denom(), new(big.Int))
 	if r.Lsh(r, 1).Cmp(ms.Denom()) >= 0 {
 		q.Add(q, big.NewInt(1))
 	}
 
-	return q.Int64()
+	if !q.IsInt64() || q.Int64() > timing.MaxDurationMS {
+		return 0, false
+	}
+
+	return q.Int64(), true
 }
 
 // Add combines two totals. It reports false when the sum would pass

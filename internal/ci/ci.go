@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	EnvIndex = "BUNPO_INDEX"
-	EnvTotal = "BUNPO_TOTAL"
-	EnvRunID = "BUNPO_RUN_ID"
+	EnvIndex  = "BUNPO_INDEX"
+	EnvTotal  = "BUNPO_TOTAL"
+	EnvRunID  = "BUNPO_RUN_ID"
+	EnvSpeeds = "BUNPO_SPEEDS"
 )
 
 // Provider identifies a recognized CI system.
@@ -72,12 +73,13 @@ type ProviderRunID struct {
 // immediately so explicit flags or BUNPO_* overrides still work when an
 // unrelated or ambiguous variable is present.
 type Env struct {
-	BunpoIndex EnvVar
-	BunpoTotal EnvVar
-	BunpoRunID EnvString
-	Recognized Provider
-	Shards     []ProviderShard
-	RunIDs     []ProviderRunID
+	BunpoIndex  EnvVar
+	BunpoTotal  EnvVar
+	BunpoRunID  EnvString
+	BunpoSpeeds EnvString
+	Recognized  Provider
+	Shards      []ProviderShard
+	RunIDs      []ProviderRunID
 }
 
 // ProviderRunID returns the single active CI provider run ID, if any. It fails
@@ -226,6 +228,9 @@ func Detect(getenv func(string) string, maxMachines int) Env {
 	env.BunpoIndex = readEnvInt(EnvIndex, getenv(EnvIndex), 0, maxMachines-1)
 	env.BunpoTotal = readEnvInt(EnvTotal, getenv(EnvTotal), 1, maxMachines)
 	env.BunpoRunID = readEnvRunID(EnvRunID, getenv(EnvRunID))
+	if raw := getenv(EnvSpeeds); raw != "" {
+		env.BunpoSpeeds = EnvString{Name: EnvSpeeds, Raw: raw, Set: true}
+	}
 
 	for _, p := range providers {
 		if !p.match(getenv) {

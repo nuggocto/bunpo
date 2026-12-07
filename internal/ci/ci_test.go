@@ -319,3 +319,15 @@ func TestDetectRunIDErrorsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectSpeeds(t *testing.T) {
+	unset := ci.Detect(mapEnv(map[string]string{"BUNPO_SPEEDS": ""}), testMaxMachines)
+	if unset.BunpoSpeeds.Set {
+		t.Fatalf("empty BUNPO_SPEEDS marked Set: %+v", unset.BunpoSpeeds)
+	}
+
+	set := ci.Detect(mapEnv(map[string]string{"BUNPO_SPEEDS": "1.6,1"}), testMaxMachines)
+	if !set.BunpoSpeeds.Set || set.BunpoSpeeds.Name != ci.EnvSpeeds || set.BunpoSpeeds.Raw != "1.6,1" {
+		t.Fatalf("BunpoSpeeds = %+v; want Set=true Raw=1.6,1", set.BunpoSpeeds)
+	}
+}
