@@ -126,7 +126,7 @@ jobs:
 
 Change `machine: [0, 1, 2, 3]` to use more or fewer machines. The actions are
 shown by tag; if you pin `nuggocto/bunpo` to a commit SHA, also pass
-`with: version: v0.2.1` (matching that commit's tag) so the installed binary is
+`with: version: v0.2.2` (matching that commit's tag) so the installed binary is
 pinned too.
 
 ## Common setups
@@ -270,7 +270,7 @@ jobs:
 
 ## Splitting a dominant file
 
-When Bunpō warns that one spec file takes longer than `total / machines`,
+Requires **Bunpō 0.2.2 or later**. When Bunpō warns that one spec file takes longer than `total / machines`,
 you can split that file into individual RSpec example IDs (`file::[1:1]`)
 while keeping every other spec file whole. Bunpō rejects mixing a whole file
 and an example from the same file in one run, so discovery drops the dominant

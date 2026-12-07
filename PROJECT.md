@@ -18,7 +18,7 @@ idle. Bunpō remembers how long each file took, deals them out longest first in
 whole milliseconds, and fails the build if two machines ever saw different lists
 or timings.
 
-**Current release:** `v0.2.1` (see [CHANGELOG.md](CHANGELOG.md) for shipped
+**Current release:** `v0.2.2` (see [CHANGELOG.md](CHANGELOG.md) for shipped
 features and [docs/book.md](docs/book.md) for the current implementation).
 
 **License and model:** Apache-2.0, free and open source forever. No paid SaaS, no

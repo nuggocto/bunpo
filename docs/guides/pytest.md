@@ -133,7 +133,7 @@ jobs:
 
 Change `machine: [0, 1, 2, 3]` to use more or fewer machines. The actions are
 shown by tag; if you pin `nuggocto/bunpo` to a commit SHA, also pass
-`with: version: v0.2.1` (matching that commit's tag) so the installed binary is
+`with: version: v0.2.2` (matching that commit's tag) so the installed binary is
 pinned too.
 
 ## Common setups
@@ -294,7 +294,7 @@ jobs:
 
 ## Splitting a dominant file
 
-When Bunpō warns that one test file takes longer than `total / machines`,
+Requires **Bunpō 0.2.2 or later**. When Bunpō warns that one test file takes longer than `total / machines`,
 you can split that file into individual test cases (`file::selector`) while
 keeping every other file whole. Bunpō rejects mixing a whole file and a case
 from the same file in one run, so discovery drops the dominant file from the

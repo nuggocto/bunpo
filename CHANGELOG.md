@@ -3,6 +3,22 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [v0.2.2] - 2026-12-07
+
+### Upgrading from v0.2.1
+
+- No `timings.json`, manifest, plan, run report, or queue protocol version bump is required; existing timing caches and file-only runs work unchanged.
+- **Filenames containing `::`:** identifiers containing `::` (such as `Foo::Bar`) were previously treated as one filename and are now parsed as `file::selector` (`Foo` + `Bar`).
+- **Recording split files:** splitting a dominant file into `file::selector` entries requires either the guide's `--format lines` helper (recommended for class, example-ID, or `line:column` selectors) or `--case-from name` with `--format junit` for top-level test functions.
+
+### Added
+
+- Sub-file splitting via `file::selector` identifiers across static mode (`split`, `plan`, `record`, `verify`, `merge`) and the live queue (`--queue`, `bunpo-server`, and Cloudflare Worker). Bunpō splits on the first `::`, canonicalizes the file path, preserves the selector verbatim (including `/`, `\`, spaces, and `..` inside parametrized names), and rejects mixing `<file>` and `<file>::<selector>` in one run while letting historical `<file>` and new `<file>::<selector>` entries coexist in `timings.json`.
+- Opt-in `--case-from name` flag (with `--format junit`, on `bunpo record` and `bunpo --queue`) that keys `<testcase>` elements from split files as `file::name` while keeping unsplit files aggregated by file.
+- Backwards-compatible `skip` marker in `--format lines` (`path<ws>skip`) so fully skipped files or cases stay seen and untimed in `timings.json` and report `skipped` in live-queue mode without pulling medians down to `0 ms`.
+- Real-runner verified `## Splitting a dominant file` sections in the [pytest](docs/guides/pytest.md), [RSpec](docs/guides/rspec.md) (including `it_behaves_like` shared examples), and [Playwright](docs/guides/playwright.md) guides, tested in both static and live-queue modes by `guidecheck`.
+- Architectural decision record for sub-file splitting ([docs/decisions/0004-sub-file-splitting.md](docs/decisions/0004-sub-file-splitting.md)).
+
 ## [v0.2.1] - 2026-12-07
 
 ### Upgrading from v0.2.0
@@ -236,6 +252,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
+[v0.2.2]: https://github.com/nuggocto/bunpo/compare/v0.2.1...v0.2.2
 [v0.2.1]: https://github.com/nuggocto/bunpo/compare/v0.2.0...v0.2.1
 [v0.2.0]: https://github.com/nuggocto/bunpo/compare/v0.1.4...v0.2.0
 [v0.1.4]: https://github.com/nuggocto/bunpo/compare/v0.1.3...v0.1.4
