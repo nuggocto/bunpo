@@ -156,28 +156,14 @@ func TestSubFileStaticLinesAndJUnitCaseFrom(t *testing.T) {
 		srv := httptest.NewServer(h)
 		defer srv.Close()
 
-		dir := t.TempDir()
-		reportPath := filepath.Join(dir, "junit.xml")
-		scriptPath := filepath.Join(dir, "run.sh")
-		script := fmt.Sprintf(`#!/usr/bin/env bash
-set -euo pipefail
-{
-  echo '<testsuite name="s">'
-  while IFS= read -r id; do
-    if [[ "$id" == *"::"* ]]; then
-      file="${id%%%%::*}"
-      name="${id#*::}"
-      printf '  <testcase file="%%s" name="%%s" time="0.250"/>\n' "$file" "$name"
-    else
-      printf '  <testcase file="%%s" name="only" time="0.100"/>\n' "$id"
-    fi
-  done < "$BUNPO_TESTS_FILE"
-  echo '</testsuite>'
-} > %q
-`, reportPath)
-		if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		exe, err := os.Executable()
+		if err != nil {
 			t.Fatal(err)
 		}
+
+		dir := t.TempDir()
+		reportPath := filepath.Join(dir, "junit.xml")
+		t.Setenv("BUNPO_SUBFILE_HELPER_REPORT", reportPath)
 
 		list := "tests/fast.py\ntests/slow.py::test_alpha\ntests/slow.py::test_beta\n"
 		env := map[string]string{
@@ -192,7 +178,7 @@ set -euo pipefail
 			"--dir", dir,
 			"--report", reportPath,
 			"--case-from", "name",
-			"--", scriptPath,
+			"--", exe, "-test.run=^TestSubFileQueueHelperProcess$",
 		)
 		if code != 0 {
 			t.Fatalf("--queue exit %d: %s", code, stderr)
@@ -217,4 +203,38 @@ set -euo pipefail
 			t.Fatalf("queue merged durations = %v; want fast=100, alpha=250, beta=250", durs)
 		}
 	})
+}
+
+func TestSubFileQueueHelperProcess(t *testing.T) {
+	reportPath := os.Getenv("BUNPO_SUBFILE_HELPER_REPORT")
+	if reportPath == "" {
+		return
+	}
+
+	raw, err := os.ReadFile(os.Getenv("BUNPO_TESTS_FILE"))
+	if err != nil {
+		os.Exit(98)
+	}
+
+	var b strings.Builder
+	b.WriteString(`<testsuite name="s">`)
+	for line := range strings.Lines(string(raw)) {
+		id := strings.TrimSpace(line)
+		if id == "" {
+			continue
+		}
+
+		if file, name, ok := strings.Cut(id, "::"); ok {
+			fmt.Fprintf(&b, `<testcase file="%s" name="%s" time="0.250"/>`, file, name)
+		} else {
+			fmt.Fprintf(&b, `<testcase file="%s" name="only" time="0.100"/>`, id)
+		}
+	}
+	b.WriteString(`</testsuite>`)
+
+	if err := os.WriteFile(reportPath, []byte(b.String()), 0o644); err != nil {
+		os.Exit(97)
+	}
+
+	os.Exit(0)
 }
