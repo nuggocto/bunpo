@@ -47,10 +47,6 @@ export class QueueError extends Error {
     this.httpStatus = httpStatus;
     this.code = code;
   }
-
-  override toString(): string {
-    return `${this.code} (${this.httpStatus}): ${this.message}`;
-  }
 }
 
 export function errInvalid(message: string): QueueError {

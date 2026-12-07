@@ -1004,6 +1004,7 @@ export function decideStatus(s: State, nowMS: number): DecideOutcome<StatusRespo
   const slowest: SlowestTest[] = [];
   const failedProblems: ProblemTest[] = [];
   const unresolvedProblems: ProblemTest[] = [];
+  let problemCount = 0;
   for (let i = 0; i < s.tests.length; i++) {
     const t = s.tests[i]!;
     const st = useOverlay ? overlayTestStatus(ov, s, i) : t.status;
@@ -1022,23 +1023,28 @@ export function decideStatus(s: State, nowMS: number): DecideOutcome<StatusRespo
     }
 
     if (st === "failed") {
-      failedProblems.push({
-        test_index: t.index,
-        test: t.path,
-        state: st,
-        generation: t.generation,
-      });
+      problemCount++;
+      if (failedProblems.length < MaxStatusProblems) {
+        failedProblems.push({
+          test_index: t.index,
+          test: t.path,
+          state: st,
+          generation: t.generation,
+        });
+      }
     } else if (st === "unresolved") {
-      unresolvedProblems.push({
-        test_index: t.index,
-        test: t.path,
-        state: st,
-        generation: t.generation,
-      });
+      problemCount++;
+      if (unresolvedProblems.length < MaxStatusProblems - failedProblems.length) {
+        unresolvedProblems.push({
+          test_index: t.index,
+          test: t.path,
+          state: st,
+          generation: t.generation,
+        });
+      }
     }
   }
 
-  const problemCount = failedProblems.length + unresolvedProblems.length;
   const problems: ProblemTest[] = [];
   for (let i = 0; i < failedProblems.length && problems.length < MaxStatusProblems; i++) {
     problems.push(failedProblems[i]!);

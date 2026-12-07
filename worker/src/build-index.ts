@@ -76,6 +76,7 @@ export class BuildIndex extends DurableObject<Env> {
     if (!incomingExpired) {
       nextEntries.set(entry.build_id, entry);
     } else if (this.entries.has(entry.build_id)) {
+      nextEntries.delete(entry.build_id);
       expired.push(entry.build_id);
     }
 

@@ -1336,6 +1336,34 @@ describe("Cloudflare Worker auth, config, streaming bounds, and Durable Object l
       return row.c;
     });
     expect(sqlCount).toBe(MAX_INDEX_BUILDS);
+
+    // An already-expired upsert for an existing live entry must remove it from
+    // both in-memory state and SQLite (where the stored expires_at_ms is still > now).
+    const liveID = `cap-${String(MAX_INDEX_BUILDS + 4).padStart(3, "0")}`;
+    await idx.upsert(
+      {
+        build_id: liveID,
+        verdict: "passed",
+        created_at_ms: now,
+        finished_at_ms: now + 5,
+        test_count: 1,
+        failed_count: 0,
+        unresolved_count: 0,
+        has_conflicts: false,
+        expires_at_ms: now - 1,
+      },
+      now,
+    );
+
+    const listedAfter = await idx.list(now);
+    expect(listedAfter.some((b) => b.build_id === liveID)).toBe(false);
+    const sqlRowAfter = await runInDurableObject(idx, async (_inst, state) => {
+      const row = state.storage.sql
+        .exec<{ c: number }>("SELECT COUNT(*) AS c FROM builds WHERE build_id = ?", liveID)
+        .one();
+      return row.c;
+    });
+    expect(sqlRowAfter).toBe(0);
   });
 
   it("resets index retry attempts when a running build becomes terminal and preserves retention alarm", async () => {
