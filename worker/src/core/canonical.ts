@@ -27,11 +27,21 @@ export function compareUTF8(a: string, b: string): number {
 }
 
 // isCanonicalPOSIXTestID reports whether id is already in canonical POSIX form
-// and fits within maxBytes UTF-8 bytes, matching queue.ValidTestID.
+// (either a file path or file::selector) and fits within maxBytes UTF-8 bytes,
+// matching queue.ValidTestID.
 export function isCanonicalPOSIXTestID(id: string, maxBytes: number): boolean {
   const len = id.length;
   if (len === 0) {
     return false;
+  }
+
+  const sep = id.indexOf("::");
+  const fileEnd = sep >= 0 ? sep : len;
+  if (fileEnd === 0) {
+    return false;
+  }
+  if (sep >= 0 && sep + 2 === len) {
+    return false; // empty selector after "::"
   }
 
   let bytes = 0;
@@ -40,17 +50,23 @@ export function isCanonicalPOSIXTestID(id: string, maxBytes: number): boolean {
 
   for (let i = 0; i < len; i++) {
     const c = id.charCodeAt(i);
+    const inFile = i < fileEnd;
     if (c < 0x80) {
       bytes++;
-      if (c === 0x00 || c === 0x0d || c === 0x0a || c === 0x5c) {
+      if (c === 0x00 || c === 0x0d || c === 0x0a) {
         return false;
       }
-      if (c === 0x2f) {
-        if (!validComponent(id, compStart, i, firstComp)) {
+      if (inFile) {
+        if (c === 0x5c) {
           return false;
         }
-        firstComp = false;
-        compStart = i + 1;
+        if (c === 0x2f) {
+          if (!validComponent(id, compStart, i, firstComp)) {
+            return false;
+          }
+          firstComp = false;
+          compStart = i + 1;
+        }
       }
     } else if (c < 0x800) {
       bytes += 2;
@@ -74,7 +90,7 @@ export function isCanonicalPOSIXTestID(id: string, maxBytes: number): boolean {
     }
   }
 
-  return validComponent(id, compStart, len, firstComp);
+  return validComponent(id, compStart, fileEnd, firstComp);
 }
 
 function validComponent(s: string, start: number, end: number, first: boolean): boolean {

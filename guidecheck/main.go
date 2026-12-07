@@ -54,6 +54,18 @@ type runner struct {
 	// one name holds glob characters, so a runner that reads arguments as
 	// patterns runs a file it was not given.
 	decoys map[string]string
+	// subfile configures the dominant-file sub-file splitting scenario when
+	// the guide documents "## Splitting a dominant file".
+	subfile *subfileFixture
+}
+
+type subfileFixture struct {
+	dominantPath     string            // file split into file::selector cases
+	dominantBody     string            // multi-case file including one failing and one skipped case (static mode)
+	dominantPassBody string            // multi-case file without failing cases (queue mode)
+	failingID        string            // failing file::selector inside dominantBody
+	skippedID        string            // skipped file::selector inside dominantBody and dominantPassBody
+	extraFiles       map[string]string // optional support/spec files written for sub-file scenarios (e.g. RSpec shared examples)
 }
 
 func (r runner) testID(path string) string {
@@ -71,6 +83,42 @@ var runners = []runner{
 		holdBody: "import os, pathlib, time\n\ndef test_hold():\n    m = os.environ.get('BUNPO_KILL_MARKER')\n    if m:\n        pathlib.Path(m).write_text('started')\n        time.sleep(20)\n",
 		killPath: "tests/test_zz_kill.py",
 		killBody: "import os, signal\n\ndef test_kill():\n    os.kill(0, signal.SIGKILL)\n",
+		subfile: &subfileFixture{
+			dominantPath: "tests/test_slow.py",
+			failingID:    "tests/test_slow.py::TestBox::test_fail",
+			skippedID:    "tests/test_slow.py::TestBox::test_skip",
+			dominantBody: `import pytest
+
+def test_top():
+    assert True
+
+class TestBox:
+    @pytest.mark.parametrize("x", ["a/b", "a b", r"a\b"])
+    def test_param(self, x):
+        assert x
+
+    def test_fail(self):
+        assert False
+
+    @pytest.mark.skip(reason="example")
+    def test_skip(self):
+        pass
+`,
+			dominantPassBody: `import pytest
+
+def test_top():
+    assert True
+
+class TestBox:
+    @pytest.mark.parametrize("x", ["a/b", "a b", r"a\b"])
+    def test_param(self, x):
+        assert x
+
+    @pytest.mark.skip(reason="example")
+    def test_skip(self):
+        pass
+`,
+		},
 	},
 
 	{
@@ -110,6 +158,40 @@ var runners = []runner{
 			"spec/[ab]_spec.rb":        rubyTest(),
 			"spec/a_spec.rb":           rubyTest(),
 		},
+		subfile: &subfileFixture{
+			dominantPath: "spec/slow_spec.rb",
+			failingID:    "spec/slow_spec.rb::[1:3:4]",
+			skippedID:    "spec/slow_spec.rb::[1:3:3]",
+			extraFiles: map[string]string{
+				"spec/support/shared.rb": "RSpec.shared_examples \"shared check\" do\n  it(\"passes from shared file\") { expect(true).to be(true) }\nend\n",
+				"spec/fast_spec.rb":      "require_relative \"support/shared\"\n\nRSpec.describe \"fast\" do\n  it(\"adds\") { expect(1 + 1).to eq(2) }\n  it_behaves_like \"shared check\"\nend\n",
+			},
+			dominantBody: `require_relative "support/shared"
+
+RSpec.describe "slow" do
+  it("one") { expect(1).to eq(1) }
+  it_behaves_like "shared check"
+  context "nested" do
+    it("two") { expect(2).to eq(2) }
+    it("three") { expect(3).to eq(3) }
+    it("skips") { skip "example" }
+    it("fails") { expect(1).to eq(2) }
+  end
+end
+`,
+			dominantPassBody: `require_relative "support/shared"
+
+RSpec.describe "slow" do
+  it("one") { expect(1).to eq(1) }
+  it_behaves_like "shared check"
+  context "nested" do
+    it("two") { expect(2).to eq(2) }
+    it("three") { expect(3).to eq(3) }
+    it("skips") { skip "example" }
+  end
+end
+`,
+		},
 	},
 
 	{
@@ -122,6 +204,28 @@ var runners = []runner{
 			"tests/x/tests/sub/fails.spec.js": jsTest(`const { test } = require("@playwright/test");`),
 			"tests/[ab].spec.js":              jsTest(`const { test } = require("@playwright/test");`),
 			"tests/a.spec.js":                 jsTest(`const { test } = require("@playwright/test");`),
+		},
+		subfile: &subfileFixture{
+			dominantPath: "tests/slow.spec.js",
+			failingID:    "tests/slow.spec.js::7:3",
+			skippedID:    "tests/slow.spec.js::6:8",
+			dominantBody: `const { test, expect } = require("@playwright/test");
+test("one", () => { expect(1).toBe(1); });
+test.describe("nested", () => {
+  test("two", () => { expect(2).toBe(2); });
+  test("three", () => { expect(3).toBe(3); });
+  test.skip("skips", () => {});
+  test("fails", () => { expect(1).toBe(2); });
+});
+`,
+			dominantPassBody: `const { test, expect } = require("@playwright/test");
+test("one", () => { expect(1).toBe(1); });
+test.describe("nested", () => {
+  test("two", () => { expect(2).toBe(2); });
+  test("three", () => { expect(3).toBe(3); });
+  test.skip("skips", () => {});
+});
+`,
 		},
 	},
 
@@ -358,6 +462,15 @@ type helperScript struct {
 	body string
 }
 
+// subfileGuide holds the helpers and scripts from "## Splitting a dominant file".
+type subfileGuide struct {
+	helpers            []helperScript
+	machineScript      string
+	verifyScript       string
+	queueBatchScript   string
+	queueMachineScript string
+}
+
 // guide holds the parts of a guide's static and live-queue workflows that guidecheck runs.
 type guide struct {
 	machineScript      string
@@ -370,6 +483,7 @@ type guide struct {
 	queueMachineScript string
 	queueStatusScript  string
 	queueMergeScript   string
+	subfile            *subfileGuide
 }
 
 type scenario struct {
@@ -377,6 +491,7 @@ type scenario struct {
 	machines int
 	decoys   bool
 	noTests  bool // remove the test directory, so discovery fails
+	subfile  bool // run the guide's "## Splitting a dominant file" recipe
 }
 
 var scenarios = []scenario{
@@ -384,6 +499,7 @@ var scenarios = []scenario{
 	{name: "decoy files", machines: 2, decoys: true},
 	{name: "failed discovery", machines: 2, noTests: true},
 	{name: "empty shards", machines: 6},
+	{name: "sub-file split", machines: 2, decoys: true, subfile: true},
 }
 
 func main() {
@@ -477,7 +593,11 @@ func run() int {
 		for i, r := range selected {
 			renv := baseEnv.forRunner(r)
 			for _, s := range scenarios {
-				if s.decoys && r.decoys == nil {
+				if s.subfile && (r.subfile == nil || guides[i].subfile == nil) {
+					continue
+				}
+
+				if s.decoys && r.decoys == nil && !s.subfile {
 					continue
 				}
 
@@ -525,7 +645,11 @@ func run() int {
 				renv := baseEnv.forRunner(r)
 				var rows []row
 				for _, qs := range queueScenarios {
-					if qs.decoys && r.decoys == nil {
+					if qs.subfile && (r.subfile == nil || g.subfile == nil) {
+						continue
+					}
+
+					if qs.decoys && r.decoys == nil && !qs.subfile {
 						continue
 					}
 
@@ -629,6 +753,13 @@ func selectRunners(filter string, hasDocker bool) ([]runner, []string, error) {
 // check runs one static scenario and returns what went wrong, if anything.
 func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 	var reports []string
+	var machinesWithCases int
+	machineScript := g.machineScript
+	verifyScript := g.listCommand + " | bunpo verify"
+	if s.subfile {
+		machineScript = g.subfile.machineScript
+		verifyScript = g.subfile.verifyScript
+	}
 
 	for i := range s.machines {
 		m := filepath.Join(dir, fmt.Sprintf("machine-%d", i))
@@ -641,7 +772,7 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 			env[k] = v
 		}
 
-		code, output := renv.shell(m, g.machineScript, "", env)
+		code, output := renv.shell(m, machineScript, "", env)
 
 		if s.noTests {
 			if code == 0 {
@@ -656,8 +787,26 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 			return fmt.Errorf("machine %d: %v\n%s", i, err, output)
 		}
 
+		if s.subfile {
+			prefix := r.subfile.dominantPath + "::"
+			hasCase := false
+			for _, id := range share {
+				if id == r.subfile.dominantPath {
+					return fmt.Errorf("machine %d assigned bare dominant file %q alongside sub-file split", i, id)
+				}
+
+				if strings.HasPrefix(id, prefix) {
+					hasCase = true
+				}
+			}
+
+			if hasCase {
+				machinesWithCases++
+			}
+		}
+
 		want := 0
-		if slices.Contains(share, r.testID(r.failing)) {
+		if slices.Contains(share, r.testID(r.failing)) || (s.subfile && slices.Contains(share, r.subfile.failingID)) {
 			want = 1 // the sample suite fails on purpose
 		}
 
@@ -678,6 +827,10 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 		reports = append(reports, report, filepath.Join(m, ".bunpo", fmt.Sprintf("manifest-%d.json", i)))
 	}
 
+	if s.subfile && machinesWithCases < 2 {
+		return fmt.Errorf("dominant file %s cases landed on %d machine(s); want split across >= 2 machines", r.subfile.dominantPath, machinesWithCases)
+	}
+
 	final := filepath.Join(dir, "final")
 	if err := prepareSuite(final, r, g, s, renv.fixtures); err != nil {
 		return err
@@ -689,7 +842,7 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 		}
 	}
 
-	verifyCode, output := renv.shell(final, g.listCommand+" | bunpo verify", "", map[string]string{"PATH": renv.path})
+	verifyCode, output := renv.shell(final, verifyScript, "", map[string]string{"PATH": renv.path})
 	switch {
 	case s.noTests && verifyCode == 0:
 		return errors.New("verify passed with no test files to find")
@@ -704,6 +857,12 @@ func check(dir string, r runner, g guide, s scenario, renv execEnv) error {
 
 	if code, output := renv.host().shell(final, "bunpo merge", "", map[string]string{"PATH": renv.path}); code != 0 {
 		return fmt.Errorf("merge exited %d\n%s", code, output)
+	}
+
+	if s.subfile {
+		if err := verifySubfileTimings(filepath.Join(final, ".bunpo", "timings.json"), r.subfile.dominantPath, []string{r.subfile.failingID, r.subfile.skippedID}); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -813,6 +972,42 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 		}
 	}
 
+	if s.subfile && g.subfile != nil {
+		for _, h := range g.subfile.helpers {
+			dst := filepath.Join(dir, filepath.FromSlash(h.path))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+
+			mode := os.FileMode(0o644)
+			if h.lang == "bash" || h.lang == "sh" {
+				mode = 0o755
+			}
+
+			if err := os.WriteFile(dst, []byte(h.body), mode); err != nil {
+				return err
+			}
+		}
+
+		if r.subfile != nil {
+			for name, body := range r.subfile.extraFiles {
+				ep := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(ep), 0o755); err != nil {
+					return err
+				}
+
+				if err := os.WriteFile(ep, []byte(body), 0o644); err != nil {
+					return err
+				}
+			}
+
+			p := filepath.Join(dir, filepath.FromSlash(r.subfile.dominantPath))
+			if err := os.WriteFile(p, []byte(r.subfile.dominantBody), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
 	if s.noTests {
 		return os.RemoveAll(filepath.Join(dir, r.testDir))
 	}
@@ -821,19 +1016,24 @@ func prepareSuite(dir string, r runner, g guide, s scenario, fixtures string) er
 }
 
 var (
-	yamlBlock        = regexp.MustCompile("(?s)```yaml\n(.*?)```")
-	bashBlock        = regexp.MustCompile("(?s)```bash\n(.*?)```")
-	helperBlock      = regexp.MustCompile("(?s)Save this helper as `([^`]+)`:\n\n```([a-zA-Z0-9_-]+)\n(.*?)```")
-	tsBlock          = regexp.MustCompile("(?s)```ts\n(.*?)```")
-	jsBlock          = regexp.MustCompile("(?s)```js\n(.*?)```")
-	machineStep      = regexp.MustCompile(`(?s)- name: Run this machine's tests\n        env:\n(.*?)        run: \|\n(.*?)\n      - `)
-	verifyStep       = regexp.MustCompile(`- name: Verify the assignment\n        run: (.*) \| bunpo verify\n`)
-	liveQueueSection = regexp.MustCompile(`(?s)\n## Live queue\n(.*?)(?:\n## |\z)`)
-	queueMachineStep = regexp.MustCompile(`(?s)- name: Run tests from the live queue\n        env:\n(.*?)        run: \|\n(.*?)\n\n  bunpo:`)
-	queueStatusStep  = regexp.MustCompile(`(?s)- name: Check build status\n        env:\n.*?        run: ([^\n]+)\n`)
-	queueMergeStep   = regexp.MustCompile(`- name: Merge timings\n        run: ([^\n]+)\n`)
-	bashDefault      = regexp.MustCompile(`\ndefaults:\n  run:\n    shell: bash\n`)
-	envAssignRow     = regexp.MustCompile(`^\s+(\w+): "?([^"$]*)"?$`)
+	yamlBlock                = regexp.MustCompile("(?s)```yaml\n(.*?)```")
+	bashBlock                = regexp.MustCompile("(?s)```bash\n(.*?)```")
+	helperBlock              = regexp.MustCompile("(?s)Save this helper as `([^`]+)`:\n\n```([a-zA-Z0-9_-]+)\n(.*?)```")
+	tsBlock                  = regexp.MustCompile("(?s)```ts\n(.*?)```")
+	jsBlock                  = regexp.MustCompile("(?s)```js\n(.*?)```")
+	machineStep              = regexp.MustCompile(`(?s)- name: Run this machine's tests\n        env:\n(.*?)        run: \|\n(.*?)\n      - `)
+	verifyStep               = regexp.MustCompile(`- name: Verify the assignment\n        run: (.*) \| bunpo verify\n`)
+	liveQueueSection         = regexp.MustCompile(`(?s)\n## Live queue\n(.*?)(?:\n## |\z)`)
+	subfileSection           = regexp.MustCompile(`(?s)\n## Splitting a dominant file\n(.*?)(?:\n## |\z)`)
+	subfileMachineBlock      = regexp.MustCompile("(?s)Replace the `Run this machine's tests` script with:\n\n```bash\n(.*?)```")
+	subfileVerifyBlock       = regexp.MustCompile("(?s)Update `Verify the assignment` to pipe the same list:\n\n```bash\n(.*?)```")
+	subfileQueueBatchBlock   = regexp.MustCompile("(?s)For live-queue mode, replace `run-batch\\.sh` with:\n\n```bash\n(.*?)```")
+	subfileQueueMachineBlock = regexp.MustCompile("(?s)And update `Run tests from the live queue` to pipe `list-tests\\.sh` with `--format lines`:\n\n```bash\n(.*?)```")
+	queueMachineStep         = regexp.MustCompile(`(?s)- name: Run tests from the live queue\n        env:\n(.*?)        run: \|\n(.*?)\n\n  bunpo:`)
+	queueStatusStep          = regexp.MustCompile(`(?s)- name: Check build status\n        env:\n.*?        run: ([^\n]+)\n`)
+	queueMergeStep           = regexp.MustCompile(`- name: Merge timings\n        run: ([^\n]+)\n`)
+	bashDefault              = regexp.MustCompile(`\ndefaults:\n  run:\n    shell: bash\n`)
+	envAssignRow             = regexp.MustCompile(`^\s+(\w+): "?([^"$]*)"?$`)
 )
 
 func readGuide(path string) (guide, error) {
@@ -870,15 +1070,19 @@ func readGuide(path string) (guide, error) {
 
 	g.machineScript = dedentBlock(string(step[2]), "          ")
 
-	if ts := tsBlock.FindSubmatch(data); ts != nil {
+	// Strip the optional sub-file section before scanning top-level configs
+	// and helpers so file-level suites do not receive sub-file helpers.
+	baseData := stripSubfileSection(data)
+
+	if ts := tsBlock.FindSubmatch(baseData); ts != nil {
 		g.vitestConfig = strings.Replace(string(ts[1]), "    // ...your existing options\n", "", 1)
 	}
 
-	if js := jsBlock.FindSubmatch(data); js != nil {
+	if js := jsBlock.FindSubmatch(baseData); js != nil {
 		g.cypressConfig = strings.Replace(string(js[1]), "    // ...your existing options\n", "", 1)
 	}
 
-	for _, m := range helperBlock.FindAllSubmatch(data, -1) {
+	for _, m := range helperBlock.FindAllSubmatch(baseData, -1) {
 		name := string(m[1])
 		if name == "run-batch.sh" {
 			continue
@@ -893,6 +1097,15 @@ func readGuide(path string) (guide, error) {
 			lang: string(m[2]),
 			body: string(m[3]),
 		})
+	}
+
+	if sf := subfileSection.FindSubmatch(data); sf != nil {
+		parsed, err := parseSubfileSection(path, sf[1])
+		if err != nil {
+			return guide{}, err
+		}
+
+		g.subfile = parsed
 	}
 
 	lq := liveQueueSection.FindSubmatch(data)
@@ -1209,4 +1422,114 @@ func copyFile(src, dst string) error {
 	}
 
 	return os.WriteFile(dst, data, 0o644)
+}
+
+func parseSubfileSection(path string, body []byte) (*subfileGuide, error) {
+	sf := &subfileGuide{}
+	for _, m := range helperBlock.FindAllSubmatch(body, -1) {
+		name := string(m[1])
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return nil, fmt.Errorf("%s: sub-file helper path %q must be relative to the repository root", path, name)
+		}
+
+		sf.helpers = append(sf.helpers, helperScript{
+			path: name,
+			lang: string(m[2]),
+			body: string(m[3]),
+		})
+	}
+
+	mach := subfileMachineBlock.FindSubmatch(body)
+	ver := subfileVerifyBlock.FindSubmatch(body)
+	qBatch := subfileQueueBatchBlock.FindSubmatch(body)
+	qMach := subfileQueueMachineBlock.FindSubmatch(body)
+	if len(sf.helpers) == 0 || mach == nil || ver == nil || qBatch == nil || qMach == nil {
+		return nil, fmt.Errorf("%s: Splitting a dominant file section is missing required helpers or bash blocks", path)
+	}
+
+	sf.machineScript = string(mach[1])
+	sf.verifyScript = strings.TrimSpace(string(ver[1]))
+	sf.queueBatchScript = string(qBatch[1])
+	sf.queueMachineScript = string(qMach[1])
+	return sf, nil
+}
+
+// stripSubfileSection removes "## Splitting a dominant file" while preserving
+// any trailing "\n## " heading delimiter that starts the next section.
+func stripSubfileSection(data []byte) []byte {
+	loc := subfileSection.FindSubmatchIndex(data)
+	if loc == nil {
+		return data
+	}
+
+	end := loc[1]
+	if bytes.HasSuffix(data[loc[0]:loc[1]], []byte("\n## ")) {
+		end -= len("\n## ")
+	}
+
+	out := make([]byte, 0, len(data)-(end-loc[0]))
+	out = append(out, data[:loc[0]]...)
+	out = append(out, data[end:]...)
+	return out
+}
+
+func verifySubfileTimings(timingsPath, dominantPath string, untimedIDs []string) error {
+	data, err := os.ReadFile(timingsPath)
+	if err != nil {
+		return fmt.Errorf("read timings.json: %w", err)
+	}
+
+	var tf struct {
+		Tests map[string]struct {
+			Samples []int64 `json:"samples"`
+		} `json:"tests"`
+	}
+	if err := json.Unmarshal(data, &tf); err != nil {
+		return fmt.Errorf("decode timings.json: %w", err)
+	}
+
+	wantUntimed := make(map[string]bool, len(untimedIDs))
+	for _, id := range untimedIDs {
+		if id != "" {
+			wantUntimed[id] = false
+		}
+	}
+
+	prefix := dominantPath + "::"
+	wholeCount, caseCount := 0, 0
+	for id, entry := range tf.Tests {
+		if id == dominantPath {
+			return fmt.Errorf("timings.json contains bare dominant file %q", id)
+		}
+
+		if _, expectedUntimed := wantUntimed[id]; expectedUntimed {
+			wantUntimed[id] = true
+			if len(entry.Samples) != 0 {
+				return fmt.Errorf("timings.json recorded %d sample(s) for untimed case %q; want 0", len(entry.Samples), id)
+			}
+			continue
+		}
+
+		if len(entry.Samples) == 0 {
+			continue
+		}
+
+		if strings.HasPrefix(id, prefix) {
+			caseCount++
+		} else {
+			wholeCount++
+		}
+	}
+
+	for id, seen := range wantUntimed {
+		if !seen {
+			return fmt.Errorf("timings.json missing seen entry for untimed case %q", id)
+		}
+	}
+
+	if wholeCount == 0 || caseCount == 0 {
+		return fmt.Errorf("timings.json has %d timed whole files and %d timed cases for %s; want both > 0", wholeCount, caseCount, dominantPath)
+	}
+
+	return nil
 }

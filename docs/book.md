@@ -119,10 +119,11 @@ go run ./guidecheck -bunpo bin/bunpo
 ```
 
 `guidecheck` runs the shell steps of every guide against the real runners,
-with `bash -eo pipefail` as a GitHub `shell: bash` step does, in four
-scenarios: two machines, decoy files (a path that contains an assigned path,
-and a name with glob characters), a failed discovery command, and empty
-shards. It checks each machine's exit status, that `record` reported exactly
+with `bash -eo pipefail` as a GitHub `shell: bash` step does, in both static
+and live-queue modes: two machines, decoy files (a path that contains an
+assigned path, and a name with glob characters), a failed discovery command,
+empty shards, and — for pytest, RSpec, and Playwright — splitting a dominant
+file into mixed `file` and `file::selector` entries. It checks each machine's exit status, that `record` reported exactly
 the assigned files (with none missing or added), and that `verify` and `merge`
 pass or fail as they should. It
 also refuses a guide whose workflow does not set `shell: bash`. Run it after
@@ -572,10 +573,13 @@ sorted by median descending then path ascending) between `bunpo summary`
 ## Reading test reports
 
 `record` reads JUnit XML (`--format junit`, the default) or the two-column
-format (`--format lines`): a path, whitespace, then whole milliseconds or `-`
-for a failed file. The path is everything before the last run of whitespace, so
-paths with spaces work. A `-` line marks the file seen with a failure, keeping
-its earlier timings without recording a new one.
+format (`--format lines`): a path, whitespace, then whole milliseconds, `-`
+for a failed file or case, or `skip` for a skipped file or case. The path is
+everything before the last run of whitespace, so paths and selectors with
+internal spaces work (selectors ending in spaces or tabs cannot round-trip
+through `lines`). A `-` line marks the entry seen with a failure and a `skip`
+line marks it seen as skipped; both keep earlier timings without recording a
+new one, and `--queue` reports `skip` as `skipped`.
 
 Runners keep a test case's file in different places, so `--file-from` says
 where to look. Bunpō never guesses a file from a class name on its own.
@@ -620,8 +624,16 @@ described under Development setup, proves it against decoy files.
 enclosing suite's. `classname` and `suite` read those instead.
 Every path goes through the same canonical rules as the inventory, so
 `./spec/a_spec.rb` becomes `spec/a_spec.rb` and an absolute path is rejected.
-`--path-prefix` goes in front only after that check, so `/a` cannot become
-`tests/a`. `record` opens each report through an `os.Root` of its directory,
+`--path-prefix` goes in front only after that check (and must not contain
+`::`), so `/a` cannot become `tests/a`. When a run splits one or more
+dominant files into `file::selector` entries, passing `--case-from name`
+(with `--format junit`, on `record` or `--queue`) keys `<testcase>` elements
+whose file is split in the manifest/inventory as `file::name` while keeping
+unsplit files aggregated by `file`, rejecting empty `<testcase name>`
+attributes on split files and `::` inside raw file paths. Runners whose case
+selectors include class names or source locations (such as pytest classes,
+RSpec `[1:1]` IDs, or Playwright `line:column` locations) use `--format lines`
+helpers instead ([Decision 4](decisions/0004-sub-file-splitting.md)). `record` opens each report through an `os.Root` of its directory,
 so a symlinked report cannot point the read elsewhere.
 
 A report must be one JUnit document: exactly one root element and no text
@@ -681,17 +693,29 @@ For each raw identifier, in order:
 
 1. Reject it if it is empty, is not valid UTF-8, or contains a NUL, a
    carriage return or a newline.
-2. With `POSIX`, reject any backslash. A backslash is a legal character in a
-   POSIX file name, and reading it as a separator could merge two different
-   files. With `Windows`, turn every `\` into `/`.
-3. Reject a path that starts with `/`.
-4. Split on `/`, drop empty and `.` components, and reject `..`.
-5. Reject a first component that is a drive such as `C:`, in both styles, so
+2. If it contains `::`, split on the first `::` into `<file>` and
+   `<selector>`. Reject an empty `<selector>`. Canonicalize `<file>` with
+   steps 3–6 below and keep `<selector>` verbatim (so `/`, `\`, spaces, and
+   `..` inside parametrized test names survive unchanged on POSIX and
+   Windows).
+3. With `POSIX`, reject any backslash in `<file>`. A backslash is a legal
+   character in a POSIX file name, and reading it as a separator could merge
+   two different files. With `Windows`, turn every `\` in `<file>` into `/`.
+4. Reject a `<file>` that starts with `/`.
+5. Split `<file>` on `/`, drop empty and `.` components, and reject `..`.
+6. Reject a first component that is a drive such as `C:`, in both styles, so
    Linux and Windows machines in one fleet agree on every list. This check
-   comes after step 4 because `./C:/a.py` only shows its drive once the `.`
+   comes after step 5 because `./C:/a.py` only shows its drive once the `.`
    is gone.
-6. If an earlier spelling produced the same identifier, fail and name both.
+7. If an earlier spelling produced the same identifier, fail and name both.
    Skip an exact repeat of the same spelling.
+8. Reject mixing a whole file `<file>` and a sub-file case
+   `<file>::<selector>` in the same inventory (enforced across `split`,
+   `plan`, `manifest`, `merge`, `bunpo-server`, and the Cloudflare Worker so
+   the same file can never run twice). `timings.json` still allows historical
+   `<file>` and new `<file>::<selector>` entries to coexist so repositories
+   can switch a dominant file to sub-file splitting without dropping cached
+   timings.
 
 `NewInventory` then sorts the identifiers by bytes, which gives the same order
 on every platform and in every locale. More than 200,000 distinct identifiers
@@ -1062,7 +1086,7 @@ allocations); full CLI wall time for 50,000 tests is 0.16 to 0.26 s on `v0.1.0`
 (see [docs/benchmark.md](benchmark.md)).
 
 `worker/test/` verifies the Cloudflare Worker and dashboard in TypeScript:
-dashboard pure logic (`dashboard-core.test.ts`), the 18 shared JSON vectors
+dashboard pure logic (`dashboard-core.test.ts`), the 19 shared JSON vectors
 (`vectors.test.ts`), Go-to-Worker differential traces (`differential.test.ts`),
 `LeaseDeadlineTracker` wake-grace properties (`deadlines.test.ts`), Durable
 Object auth, bounds, alarm backoff retry, and eviction lifecycle

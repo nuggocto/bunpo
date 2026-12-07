@@ -292,6 +292,174 @@ jobs:
           key: bunpo-timings-${{ github.run_id }}-${{ github.run_attempt }}
 ```
 
+## Splitting a dominant file
+
+When Bunpō warns that one test file takes longer than `total / machines`,
+you can split that file into individual test cases (`file::selector`) while
+keeping every other file whole. Bunpō rejects mixing a whole file and a case
+from the same file in one run, so discovery drops the dominant file from the
+file list and appends its cases instead. Both static splitting and `--queue`
+accept the mixed list.
+
+Edit `split_files` in the discovery helper below to name your slow files.
+
+Save this helper as `list-tests.sh`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+split_files=("tests/test_slow.py")
+
+all_files=$(find tests \( -name 'test_*.py' -o -name '*_test.py' \))
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  f="${f#./}"
+  skip=0
+  for s in "${split_files[@]}"; do
+    if [ "$f" = "$s" ]; then
+      skip=1
+      break
+    fi
+  done
+  if [ "$skip" -eq 0 ]; then
+    printf '%s\n' "$f"
+  fi
+done <<< "$all_files"
+
+pytest --rootdir=. --collect-only -q -- "${split_files[@]}" |
+  awk 'NF == 0 { done = 1 } !done && /::/ { print }'
+```
+
+pytest's JUnit XML puts class names in `classname` rather than `name`, so
+node IDs with classes (`file::Class::test`) cannot be reconstructed from
+JUnit `name` alone. The plugin below writes exact node-ID timings for split
+files and file totals for unsplit files.
+
+Save this helper as `bunpo_pytest.py`:
+
+```python
+import os
+from pathlib import Path
+
+_cases = {}
+
+
+def pytest_runtest_logreport(report):
+    rec = _cases.setdefault(report.nodeid, [0.0, False, False])
+    rec[0] += max(0.0, float(report.duration))
+    if report.failed:
+        rec[1] = True
+    elif report.when == "call" and not report.skipped:
+        rec[2] = True
+
+
+def pytest_sessionfinish(session, exitstatus):
+    out = os.environ.get("BUNPO_TIMES_OUT")
+    if not out or hasattr(session.config, "workerinput"):
+        return
+
+    assigned = os.environ.get("BUNPO_TESTS_FILE", "")
+    split_files = set()
+    if assigned and Path(assigned).exists():
+        for line in Path(assigned).read_text(encoding="utf-8").splitlines():
+            if "::" in line:
+                split_files.add(line.split("::", 1)[0])
+
+    agg = {}
+    for nodeid, (dur, failed, passed) in _cases.items():
+        file_part = nodeid.split("::", 1)[0]
+        key = nodeid if file_part in split_files else file_part
+        cur = agg.setdefault(key, [0.0, False, False])
+        cur[0] += dur
+        if failed:
+            cur[1] = True
+        if passed:
+            cur[2] = True
+
+    lines = []
+    for key, (dur, failed, passed) in sorted(agg.items()):
+        if failed:
+            lines.append(f"{key} -")
+        elif not passed:
+            lines.append(f"{key} skip")
+        else:
+            lines.append(f"{key} {round(dur * 1000)}")
+    tmp = f"{out}.tmp"
+    Path(tmp).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    os.replace(tmp, out)
+```
+
+If your dominant files only contain top-level test functions (no classes), you
+can skip `bunpo_pytest.py`, keep `-o junit_family=xunit1 --junitxml=junit.xml`,
+and pass `--case-from name` to `bunpo record` or `bunpo --queue` instead of
+`--format lines`.
+
+Replace the `Run this machine's tests` script with:
+
+```bash
+bash list-tests.sh | bunpo split --index "$INDEX" --total "$TOTAL" > mine.txt
+mine=()
+while IFS= read -r id; do
+  [ -n "$id" ] && mine+=("$id")
+done < mine.txt
+
+# Given no files, pytest would run the whole suite.
+if [ "${#mine[@]}" -eq 0 ]; then
+  bunpo record --index "$INDEX"
+  exit 0
+fi
+
+status=0
+rm -f bunpo-times.txt
+PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}." \
+  BUNPO_TESTS_FILE=mine.txt BUNPO_TIMES_OUT=bunpo-times.txt \
+  pytest --rootdir=. -p bunpo_pytest -- "${mine[@]}" || status=$?
+if [ -f bunpo-times.txt ]; then
+  bunpo record --format lines --index "$INDEX" bunpo-times.txt
+elif [ "$status" -eq 0 ]; then
+  echo "pytest wrote no bunpo-times.txt" >&2
+  exit 1
+fi
+exit "$status"
+```
+
+Update `Verify the assignment` to pipe the same list:
+
+```bash
+bash list-tests.sh | bunpo verify
+```
+
+For live-queue mode, replace `run-batch.sh` with:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+mine=()
+while IFS= read -r id; do
+  [ -n "$id" ] && mine+=("$id")
+done < "$BUNPO_TESTS_FILE"
+
+# Given no files, pytest would run the whole suite.
+if [ "${#mine[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+rm -f bunpo-times.txt
+export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}."
+export BUNPO_TIMES_OUT=bunpo-times.txt
+exec pytest --rootdir=. -p bunpo_pytest -- "${mine[@]}"
+```
+
+And update `Run tests from the live queue` to pipe `list-tests.sh` with `--format lines`:
+
+```bash
+bash list-tests.sh |
+  bunpo --queue "$BUNPO_QUEUE_URL" --build "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+    --index "$INDEX" --total "$TOTAL" --format lines --report bunpo-times.txt -- bash run-batch.sh
+```
+
 ## If something fails
 
 - **`record` says files were not assigned to this machine.** The runner ran

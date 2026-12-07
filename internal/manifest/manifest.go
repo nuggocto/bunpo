@@ -293,6 +293,16 @@ func (p Plan) validate() error {
 		return fmt.Errorf("%w: plan has more than %d tests", ErrInvalidFile, split.MaxTests)
 	}
 
+	for i, shard := range p.Shards {
+		for _, id := range shard {
+			if file, _, isCase := split.SplitCaseID(id); isCase {
+				if j, overlap := seen[file]; overlap {
+					return fmt.Errorf("%w: plan assigns file %q (machine %d) and case %q (machine %d)", ErrInvalidFile, file, j, id, i)
+				}
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -315,6 +325,13 @@ func (r RunReport) validate() error {
 		err := checkID("run report", id)
 		if err == nil && (o.MS < 0 || o.MS > timing.MaxDurationMS || (!o.Timed && o.MS != 0)) {
 			err = fmt.Errorf("%w: run report gives %q %d ms (timed %t)", ErrInvalidFile, id, o.MS, o.Timed)
+		}
+		if err == nil {
+			if file, _, isCase := split.SplitCaseID(id); isCase {
+				if _, overlap := r.Tests[file]; overlap {
+					err = fmt.Errorf("%w: run report mixes file %q with case %q", ErrInvalidFile, file, id)
+				}
+			}
 		}
 
 		if err != nil && (firstErr == nil || id < firstBadID) {
@@ -373,12 +390,13 @@ func checkDigest(kind, d string) error {
 }
 
 // checkSorted requires canonical, unique identifiers in byte order, as the
-// split writes them.
+// split writes them, with no whole file mixed with cases inside that file.
 func checkSorted(kind string, ids []string) error {
 	if len(ids) > split.MaxTests {
 		return fmt.Errorf("%w: %s has more than %d tests", ErrInvalidFile, kind, split.MaxTests)
 	}
 
+	var wholeFiles map[string]struct{}
 	for i, id := range ids {
 		if err := checkID(kind, id); err != nil {
 			return err
@@ -386,6 +404,19 @@ func checkSorted(kind string, ids []string) error {
 
 		if i > 0 && ids[i-1] >= id {
 			return fmt.Errorf("%w: %s lists %q after %q; tests must be unique and in byte order", ErrInvalidFile, kind, id, ids[i-1])
+		}
+
+		if file, _, isCase := split.SplitCaseID(id); isCase {
+			// Because ids is sorted in byte order and file < file+"::...",
+			// any overlapping whole file was already seen earlier in the slice.
+			if _, overlap := wholeFiles[file]; overlap {
+				return fmt.Errorf("%w: %s mixes file %q with case %q", ErrInvalidFile, kind, file, id)
+			}
+		} else {
+			if wholeFiles == nil {
+				wholeFiles = make(map[string]struct{}, len(ids))
+			}
+			wholeFiles[id] = struct{}{}
 		}
 	}
 

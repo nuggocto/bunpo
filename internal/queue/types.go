@@ -475,6 +475,7 @@ func validateTestList(tests []string, predictions []*int64, maxTests int) error 
 		return errInvalid("predictions_ms length %d does not match tests length %d", len(predictions), len(tests))
 	}
 
+	var wholeFiles map[string]struct{}
 	for i, id := range tests {
 		if !ValidTestID(id) {
 			return errInvalid("test %d (%q) is not a canonical test identifier", i, id)
@@ -482,6 +483,19 @@ func validateTestList(tests []string, predictions []*int64, maxTests int) error 
 
 		if i > 0 && tests[i-1] >= id {
 			return errInvalid("tests must be unique and sorted in byte order (%q after %q)", id, tests[i-1])
+		}
+
+		if file, _, isCase := split.SplitCaseID(id); isCase {
+			// Sorted byte order guarantees file < file+"::...", so any
+			// overlapping whole file has already been seen.
+			if _, overlap := wholeFiles[file]; overlap {
+				return errInvalid("test %q overlaps with whole file %q", id, file)
+			}
+		} else {
+			if wholeFiles == nil {
+				wholeFiles = make(map[string]struct{}, len(tests))
+			}
+			wholeFiles[id] = struct{}{}
 		}
 
 		if p := predictions[i]; p != nil {

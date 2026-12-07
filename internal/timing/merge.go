@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 )
 
 var (
@@ -128,5 +129,18 @@ func checkReports(reports []Report) error {
 		}
 	}
 
-	return nil
+	var firstBadID string
+	var firstErr error
+	for id, i := range owner {
+		if file, _, isCase := strings.Cut(id, "::"); isCase {
+			if j, overlap := owner[file]; overlap {
+				err := fmt.Errorf("%w: file %q (report %d) overlaps with case %q (report %d)", ErrInvalidReport, file, j, id, i)
+				if firstErr == nil || id < firstBadID {
+					firstBadID, firstErr = id, err
+				}
+			}
+		}
+	}
+
+	return firstErr
 }

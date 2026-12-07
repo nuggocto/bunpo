@@ -36,8 +36,15 @@ type Inventory struct {
 	ids []string
 }
 
-// NewInventory canonicalizes raw identifiers. Two spellings of one file fail,
-// naming both; exact repeats are dropped.
+// SplitCaseID splits a canonical or raw identifier at the first "::" into its
+// file path and test-case selector. When no "::" is present, isCase is false.
+func SplitCaseID(id string) (file, selector string, isCase bool) {
+	return strings.Cut(id, "::")
+}
+
+// NewInventory canonicalizes raw identifiers. Two spellings of one test fail,
+// naming both; exact repeats are dropped. Mixing a whole file ("a.py") with
+// cases inside that file ("a.py::test_x") also fails so nothing runs twice.
 func NewInventory(raw []string, style PathStyle) (Inventory, error) {
 	if style != POSIX && style != Windows {
 		return Inventory{}, fmt.Errorf("%w %d", ErrPathStyle, style)
@@ -72,6 +79,15 @@ func NewInventory(raw []string, style PathStyle) (Inventory, error) {
 
 	// Byte order is the same on every platform and in every locale.
 	slices.Sort(ids)
+
+	for _, id := range ids {
+		if file, _, isCase := SplitCaseID(id); isCase {
+			if _, dup := spelling[file]; dup {
+				return Inventory{}, fmt.Errorf("%w: %q and %q overlap (cannot mix a file with cases inside it)", ErrCollision, file, id)
+			}
+		}
+	}
+
 	return Inventory{ids: ids}, nil
 }
 
@@ -110,12 +126,34 @@ func canonicalize(original string, style PathStyle) (string, error) {
 	// The digest and the input format use these as separators.
 	case strings.ContainsAny(original, "\x00\r\n"):
 		return "", invalidID(original, "contains a NUL, carriage return or newline")
+	}
 
-	case style == POSIX && strings.Contains(original, `\`):
+	if rawFile, selector, isCase := strings.Cut(original, "::"); isCase {
+		if selector == "" {
+			return "", invalidID(original, `empty test selector after "::"`)
+		}
+
+		file, err := canonicalizePath(original, rawFile, style)
+		if err != nil {
+			return "", err
+		}
+
+		return file + "::" + selector, nil
+	}
+
+	return canonicalizePath(original, original, style)
+}
+
+func canonicalizePath(original, rawPath string, style PathStyle) (string, error) {
+	if rawPath == "" {
+		return "", invalidID(original, "names no file")
+	}
+
+	if style == POSIX && strings.Contains(rawPath, `\`) {
 		return "", invalidID(original, `contains a backslash; POSIX input must separate with "/"`)
 	}
 
-	p := original
+	p := rawPath
 	if style == Windows {
 		p = strings.ReplaceAll(p, `\`, "/")
 	}

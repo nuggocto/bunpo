@@ -40,6 +40,28 @@ func TestGuidesParseAndShellSyntax(t *testing.T) {
 					scripts = append(scripts, struct{ name, body string }{h.path, h.body})
 				}
 			}
+
+			if r.subfile != nil {
+				if g.subfile == nil {
+					t.Fatalf("%s guide missing Splitting a dominant file section", r.name)
+				}
+
+				scripts = append(scripts,
+					struct{ name, body string }{"subfile static machine", g.subfile.machineScript},
+					struct{ name, body string }{"subfile verify", g.subfile.verifyScript},
+					struct{ name, body string }{"subfile queue run-batch.sh", g.subfile.queueBatchScript},
+					struct{ name, body string }{"subfile queue machine", g.subfile.queueMachineScript},
+				)
+				for _, h := range g.subfile.helpers {
+					if strings.TrimSpace(h.body) == "" {
+						t.Fatalf("%s guide sub-file helper %s is empty", r.name, h.path)
+					}
+
+					if h.lang == "bash" || h.lang == "sh" {
+						scripts = append(scripts, struct{ name, body string }{"subfile " + h.path, h.body})
+					}
+				}
+			}
 			for _, sc := range scripts {
 				if strings.TrimSpace(sc.body) == "" {
 					t.Fatalf("%s guide missing %s script", r.name, sc.name)

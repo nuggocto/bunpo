@@ -56,15 +56,28 @@ assignments; execution still belongs to the test runner. See
 
 ### The split
 
-- The input is a list of test identifiers, one per line (file paths, or Go
-  package paths).
-- Use repository-relative identifiers with `/` separators. Convert native Windows separators at input; reject literal backslashes in POSIX filenames rather than reinterpreting them.
-- Drop `.` and empty components. Reject an identifier that is empty, absolute,
-  starts with a Windows drive, contains a `..` component, contains a NUL, a
-  carriage return or a newline, or is not valid UTF-8. Check for a drive after
-  dropping components, because `./C:/a.py` only shows its drive once the `.`
-  is gone. The timing file is JSON, which cannot hold invalid UTF-8.
-- Keep the original spelling until collision checks finish. If distinct input paths normalize to one identifier, fail and name both before emitting any assignment or digest. Then remove exact repeats and sort by bytes.
+- The input is a list of test identifiers, one per line: repository-relative
+  file paths, Go package paths, or sub-file cases in `file::selector` form
+  (split on the first `::`).
+- Use repository-relative paths with `/` separators for the file part. Convert
+  native Windows separators at input; reject literal backslashes in POSIX
+  filenames rather than reinterpreting them. When `::` is present, require a
+  non-empty selector and keep it verbatim (valid UTF-8 with no NUL, CR, or LF),
+  so `/`, `\`, spaces, and `..` inside parametrized test names survive
+  unchanged on both POSIX and Windows.
+- On the file part, drop `.` and empty components and reject a path that is
+  empty, absolute, starts with a Windows drive, or contains a `..` component.
+  Check for a drive after dropping components, because `./C:/a.py` only shows
+  its drive once the `.` is gone. Reject any identifier that is empty, contains
+  a NUL, a carriage return or a newline, or is not valid UTF-8. The timing file
+  is JSON, which cannot hold invalid UTF-8.
+- Keep the original spelling until collision checks finish. If distinct input
+  paths normalize to one identifier, fail and name both before emitting any
+  assignment or digest. Reject mixing a whole file (`<file>`) and a case from
+  that file (`<file>::<selector>`) in one run (across `split`, `plan`,
+  `manifest`, `merge`, and the live queue), while allowing historical `<file>`
+  and new `<file>::<selector>` entries to coexist in `timings.json`. Then
+  remove exact repeats and sort by bytes.
 - Durations are whole milliseconds. No floating-point arithmetic takes part in
   the split, so every platform computes the same answer. One duration is at
   most 30 days, so a total of 200,000 of them fits in a 64-bit integer.
@@ -197,12 +210,17 @@ estimates, not actual CI wall time. Measure how close it gets on real suites.
   outside it. An empty file, plain text or two concatenated reports fail, so a
   runner that crashed before writing cannot pass for an empty suite.
 - `--file-from classname` or `--file-from suite` reads the path from that
-  attribute instead, and `--path-prefix` goes in front of every path, after
-  the path as written passes the identifier rules, so `/a` cannot become
-  `tests/a`. The user
-  sets them once, following the runner's guide; Playwright needs both.
-- A plain two-column format, identifier and milliseconds, is accepted for any
-  runner that has no usable report.
+  attribute instead, and `--path-prefix` goes in front of every path (and must
+  not contain `::`), after the path as written passes the identifier rules, so
+  `/a` cannot become `tests/a`. `--case-from name` (with `--format junit`, on
+  `record` and `--queue`) keys `<testcase>` elements from files split into
+  `file::selector` entries in the manifest or build inventory as `file::name`
+  while keeping unsplit files aggregated by file. The user sets them once,
+  following the runner's guide; Playwright needs `--file-from` and
+  `--path-prefix`.
+- A plain two-column format (`--format lines`), identifier plus whole
+  milliseconds, `-` (failed), or `skip` (skipped), is accepted for any runner
+  that has no usable JUnit report or uses class/location sub-file selectors.
 - Reports are untrusted input. Bound their size, depth and entry count.
 - `record` compares the report with the machine's manifest. A file that was
   not assigned to the machine fails with status 1, because it may have run
@@ -382,10 +400,8 @@ tradeoffs:
 
 ## Roadmap
 
-### `0.3.0` — Uneven suites and iOS
+### `0.3.0` — Swift and iOS
 
-- Splitting inside a single dominant test file for runners that can select
-  individual tests.
 - A Swift and iOS guide, tested on a real app: `swift test` for Swift
   packages, which writes xUnit XML itself, and `xcodebuild -only-testing` for
   apps, with JUnit from a converter such as `xcbeautify`. macOS runners cost

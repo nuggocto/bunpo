@@ -111,16 +111,23 @@ func (f File) Add(g File) (File, bool) {
 }
 
 func Read(r io.Reader, src Source) (Report, error) {
-	return read(r, src, MaxReportBytes, MaxFiles)
+	return read(r, src, nil, MaxReportBytes, MaxFiles)
+}
+
+// ReadWithKey reads a JUnit XML report like Read, mapping each testcase's
+// (rawFile, caseName) through key before aggregating totals. When key is nil,
+// totals are keyed by rawFile directly.
+func ReadWithKey(r io.Reader, src Source, key func(rawFile, caseName string) (string, error)) (Report, error) {
+	return read(r, src, key, MaxReportBytes, MaxFiles)
 }
 
 // read takes the bounds as parameters so tests can reach them cheaply.
-func read(r io.Reader, src Source, maxBytes int64, maxFiles int) (Report, error) {
+func read(r io.Reader, src Source, key func(rawFile, caseName string) (string, error), maxBytes int64, maxFiles int) (Report, error) {
 	if src != FileAttribute && src != Classname && src != SuiteName {
 		return Report{}, fmt.Errorf("unknown file source %d", src)
 	}
 
-	p := &parser{src: src, maxFiles: maxFiles, report: Report{Files: map[string]File{}}}
+	p := &parser{src: src, key: key, maxFiles: maxFiles, report: Report{Files: map[string]File{}}}
 	dec := xml.NewDecoder(stripUTF8BOM(&limitReader{r: r, max: maxBytes}))
 
 	for {
@@ -166,6 +173,7 @@ type suite struct {
 
 type parser struct {
 	src      Source
+	key      func(rawFile, caseName string) (string, error)
 	maxFiles int
 	report   Report
 	suites   []suite // enclosing testsuites, innermost last
@@ -246,6 +254,14 @@ func (p *parser) startCase(t xml.StartElement) error {
 		return fmt.Errorf("%w: %q", ErrNoFile, attr(t, "name"))
 	}
 
+	if p.key != nil {
+		mapped, err := p.key(file, attr(t, "name"))
+		if err != nil {
+			return err
+		}
+		file = mapped
+	}
+
 	p.inCase, p.caseAt, p.file, p.seconds, p.failed, p.skipped = true, p.depth, file, seconds, false, false
 	return nil
 }
@@ -295,9 +311,9 @@ func (p *parser) end() error {
 }
 
 // ReadLines reads one file per line: a path, whitespace, and either whole
-// milliseconds or "-" for a failed file whose time should not be recorded.
-// Splitting at the last whitespace keeps paths with spaces, and repeated
-// paths add up.
+// milliseconds, "-" for a failed file, or "skip" for a skipped file whose time
+// should not be recorded. Splitting at the last whitespace keeps paths with
+// spaces, and repeated paths add up.
 func ReadLines(r io.Reader) (Report, error) {
 	return readLines(r, MaxReportBytes, MaxCases, MaxFiles)
 }
@@ -334,9 +350,17 @@ func readLines(r io.Reader, maxBytes int64, maxLines, maxFiles int) (Report, err
 			continue
 		}
 
+		if field == "skip" {
+			if err := report.add(path, File{Cases: 1, Skipped: 1}, maxFiles); err != nil {
+				return Report{}, err
+			}
+
+			continue
+		}
+
 		ms, err := strconv.ParseInt(field, 10, 64)
 		if err != nil || !allDigits(field) || ms > timing.MaxDurationMS {
-			return Report{}, fmt.Errorf("%w: line %d: %q is not whole milliseconds from 0 to %d (or \"-\" for a failed file)", ErrInvalidReport, line, field, timing.MaxDurationMS)
+			return Report{}, fmt.Errorf("%w: line %d: %q is not whole milliseconds from 0 to %d (or \"-\" for a failed file, \"skip\" for a skipped file)", ErrInvalidReport, line, field, timing.MaxDurationMS)
 		}
 
 		if err := report.add(path, File{Seconds: big.NewRat(ms, 1000), Cases: 1}, maxFiles); err != nil {

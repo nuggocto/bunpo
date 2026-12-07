@@ -82,7 +82,7 @@ func (endless) Read(p []byte) (int, error) {
 
 func TestReadStopsAtSizeLimit(t *testing.T) {
 	r := io.MultiReader(strings.NewReader("<testsuite>"), endless{})
-	_, err := read(r, FileAttribute, 1<<16, MaxFiles)
+	_, err := read(r, FileAttribute, nil, 1<<16, MaxFiles)
 	if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "over the size limit of 65536 bytes") {
 		t.Fatalf("error = %v; want the size limit", err)
 	}
@@ -90,7 +90,7 @@ func TestReadStopsAtSizeLimit(t *testing.T) {
 
 func TestReadStopsAtFileLimit(t *testing.T) {
 	xmlInput := `<testsuite><testcase file="a.py" time="1"/><testcase file="a.py" time="2"/><testcase file="b.py" time="1"/><testcase file="c.py" time="1"/></testsuite>`
-	_, err := read(strings.NewReader(xmlInput), FileAttribute, MaxReportBytes, 2)
+	_, err := read(strings.NewReader(xmlInput), FileAttribute, nil, MaxReportBytes, 2)
 	if !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), "more than 2 files") {
 		t.Fatalf("error = %v; want the file limit", err)
 	}
@@ -129,4 +129,34 @@ func TestReadLinesBounds(t *testing.T) {
 			t.Fatalf("error = %v; want the file limit", err)
 		}
 	})
+}
+
+func TestReadLinesSkipMarker(t *testing.T) {
+	in := strings.Join([]string{
+		"tests/slow.py::test_skip skip",
+		"tests/slow.py::test_mixed skip",
+		"tests/slow.py::test_mixed 120",
+		"tests/slow.py::test_fail skip",
+		"tests/slow.py::test_fail -",
+	}, "\n") + "\n"
+
+	rep, err := ReadLines(strings.NewReader(in))
+	if err != nil {
+		t.Fatalf("ReadLines: %v", err)
+	}
+
+	gotSkip := rep.Files["tests/slow.py::test_skip"]
+	if gotSkip.Failed || gotSkip.Cases != 1 || gotSkip.Skipped != 1 {
+		t.Fatalf("skipped entry = %+v; want Cases=1 Skipped=1 Failed=false", gotSkip)
+	}
+
+	gotMixed := rep.Files["tests/slow.py::test_mixed"]
+	if gotMixed.Failed || gotMixed.Cases != 2 || gotMixed.Skipped != 1 || gotMixed.MS() != 120 {
+		t.Fatalf("mixed entry = %+v; want Cases=2 Skipped=1 Failed=false MS=120", gotMixed)
+	}
+
+	gotFail := rep.Files["tests/slow.py::test_fail"]
+	if !gotFail.Failed || gotFail.Cases != 2 || gotFail.Skipped != 1 {
+		t.Fatalf("fail entry = %+v; want Cases=2 Skipped=1 Failed=true", gotFail)
+	}
 }

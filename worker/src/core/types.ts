@@ -357,6 +357,7 @@ export function validateTestList(
     return errInvalid(`predictions_ms length ${predictions.length} does not match tests length ${tests.length}`);
   }
 
+  let wholeFiles: Set<string> | null = null;
   for (let i = 0; i < tests.length; i++) {
     const id = tests[i]!;
     if (!isCanonicalPOSIXTestID(id, MaxTestIDBytes)) {
@@ -366,6 +367,18 @@ export function validateTestList(
       return errInvalid(
         `tests must be unique and sorted in byte order (${JSON.stringify(id)} after ${JSON.stringify(tests[i - 1]!)})`,
       );
+    }
+    const sep = id.indexOf("::");
+    if (sep >= 0) {
+      const file = id.slice(0, sep);
+      if (wholeFiles !== null && wholeFiles.has(file)) {
+        return errInvalid(`test ${JSON.stringify(id)} overlaps with whole file ${JSON.stringify(file)}`);
+      }
+    } else {
+      if (wholeFiles === null) {
+        wholeFiles = new Set<string>();
+      }
+      wholeFiles.add(id);
     }
     const p = predictions[i]!;
     if (p !== null) {

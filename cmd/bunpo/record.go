@@ -29,17 +29,33 @@ var fileSources = map[string]junit.Source{
 }
 
 type reportOptions struct {
-	format string
-	src    junit.Source
-	prefix string
+	format     string
+	src        junit.Source
+	caseFrom   string
+	prefix     string
+	splitFiles map[string]bool
+}
+
+func splitFileSet(ids []string) map[string]bool {
+	var set map[string]bool
+	for _, id := range ids {
+		if file, _, isCase := split.SplitCaseID(id); isCase {
+			if set == nil {
+				set = make(map[string]bool)
+			}
+			set[file] = true
+		}
+	}
+	return set
 }
 
 func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv func(string) string) error {
-	fs := newFlags("record", "record [--index N] [--dir DIR] [--format junit|lines] [--file-from file|classname|suite] [--path-prefix DIR] [REPORT...]", con)
+	fs := newFlags("record", "record [--index N] [--dir DIR] [--format junit|lines] [--file-from file|classname|suite] [--case-from name] [--path-prefix DIR] [REPORT...]", con)
 	dir := fs.String("dir", defaultDir, "directory for Bunpō's files")
 	indexFlag := fs.Int("index", 0, "this machine's index, as given to split (from BUNPO_INDEX or CI env if unset)")
 	format := fs.String("format", "junit", `"junit" for JUnit XML, or "lines" for a path and milliseconds per line`)
 	fileFrom := fs.String("file-from", "file", `where JUnit reports keep each test's file: "file", "classname" or "suite"`)
+	caseFrom := fs.String("case-from", "", `match JUnit test cases in split files as file::name ("name" only, requires --format junit)`)
 	prefix := fs.String("path-prefix", "", "directory to put before every path in the reports")
 
 	if err := fs.parse(args); err != nil {
@@ -73,9 +89,18 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 
 	case !ok:
 		return fs.fail(`--file-from must be "file", "classname" or "suite"`)
+
+	case *caseFrom != "" && *caseFrom != "name":
+		return fs.fail(`--case-from must be "name"`)
+
+	case *caseFrom != "" && *format != "junit":
+		return fs.fail(`--case-from can only be used with --format junit`)
 	}
 
 	if *prefix != "" {
+		if _, _, isCase := split.SplitCaseID(*prefix); isCase {
+			return fs.fail(`invalid --path-prefix: must not contain "::"`)
+		}
 		if _, err := split.Canonical(*prefix, pathStyle()); err != nil {
 			return fs.fail("invalid --path-prefix: %v", err)
 		}
@@ -114,7 +139,13 @@ func cmdRecord(args []string, _ io.Reader, _ io.Writer, con *console, getenv fun
 		return fmt.Errorf("no reports given, but machine %d was assigned %d tests", idx.value, len(m.Tests))
 	}
 
-	files, err := readReports(fs.Args(), reportOptions{*format, src, *prefix})
+	files, err := readReports(fs.Args(), reportOptions{
+		format:     *format,
+		src:        src,
+		caseFrom:   *caseFrom,
+		prefix:     *prefix,
+		splitFiles: splitFileSet(m.Tests),
+	})
 	if err != nil {
 		return err
 	}
@@ -210,6 +241,16 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 		}
 	}
 
+	splitHint := ""
+	if sf := splitFileSet(m.Tests); len(sf) > 0 {
+		for _, id := range extra {
+			if sf[id] {
+				splitHint = "\nthis machine was assigned sub-file cases; pass --case-from name (for simple testcase names) or use --format lines"
+				break
+			}
+		}
+	}
+
 	switch {
 	case len(extra) > 0 && len(m.Tests) == 0:
 		return checkFailed("machine %d was assigned no tests, but the reports name %d files; "+
@@ -218,13 +259,13 @@ func compareWithManifest(con *console, m manifest.Manifest, files map[string]jun
 
 	case len(extra) > 0 && len(extra) == len(files):
 		return fmt.Errorf("none of the %d files in the reports were assigned to machine %d (first: %s); "+
-			"check --index, --file-from and --path-prefix", len(files), m.Index, safePath(extra[0]))
+			"check --index, --file-from and --path-prefix%s", len(files), m.Index, safePath(extra[0]), splitHint)
 
 	case len(extra) > 0:
 		n := len(extra)
 		return checkFailed("%d %s in the reports %s not assigned to machine %d, so %s may have run on two machines: %s\n"+
-			"some runners treat file arguments as patterns; see the guide for your runner",
-			n, plural(n, "file", "files"), plural(n, "was", "were"), m.Index, plural(n, "it", "they"), sample(extra, 5))
+			"some runners treat file arguments as patterns; see the guide for your runner%s",
+			n, plural(n, "file", "files"), plural(n, "was", "were"), m.Index, plural(n, "it", "they"), sample(extra, 5), splitHint)
 	}
 
 	if n := len(missing); n > 0 {
@@ -287,11 +328,17 @@ func readReports(paths []string, opts reportOptions) (map[string]junit.File, err
 		}
 
 		// Sorted, so a bad report always names the same file.
+		// When ReadWithKey mapped JUnit keys, they are already canonical and prefixed.
+		alreadyCanonical := opts.format == "junit" && opts.caseFrom == "name"
 		for _, raw := range slices.Sorted(maps.Keys(r.Files)) {
 			file := r.Files[raw]
-			id, err := reportID(raw, opts.prefix)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
+			id := raw
+			if !alreadyCanonical {
+				var err error
+				id, err = reportID(raw, opts.prefix)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", path, err)
+				}
 			}
 
 			if _, exists := files[id]; !exists && len(files) >= split.MaxTests {
@@ -339,9 +386,27 @@ func readReport(path string, opts reportOptions) (junit.Report, int64, error) {
 	counted := &countingReader{r: f}
 
 	var r junit.Report
-	if opts.format == "lines" {
+	switch {
+	case opts.format == "lines":
 		r, err = junit.ReadLines(counted)
-	} else {
+	case opts.caseFrom == "name":
+		r, err = junit.ReadWithKey(counted, opts.src, func(rawFile, caseName string) (string, error) {
+			if _, _, hasCase := split.SplitCaseID(rawFile); hasCase {
+				return "", fmt.Errorf("%w: file path %q must not contain \"::\"", junit.ErrInvalidReport, rawFile)
+			}
+			canonFile, err := reportID(rawFile, opts.prefix)
+			if err != nil {
+				return "", err
+			}
+			if !opts.splitFiles[canonFile] {
+				return canonFile, nil
+			}
+			if caseName == "" {
+				return "", fmt.Errorf("%w: test case in split file %q has no name attribute", junit.ErrInvalidReport, canonFile)
+			}
+			return split.Canonical(canonFile+"::"+caseName, pathStyle())
+		})
+	default:
 		r, err = junit.Read(counted, opts.src)
 	}
 

@@ -37,6 +37,7 @@ type queueScenario struct {
 	killMachine0    bool
 	killerFile      bool
 	playwrightSetup bool
+	subfile         bool
 }
 
 var queueScenarios = []queueScenario{
@@ -48,6 +49,7 @@ var queueScenarios = []queueScenario{
 	{name: "queue machine killed", machines: 2, killMachine0: true},
 	{name: "queue runner-killing file", machines: 2, killerFile: true},
 	{name: "queue playwright setup", machines: 2, playwrightSetup: true},
+	{name: "queue sub-file split", machines: 2, decoys: true, subfile: true},
 }
 
 type queueServer struct {
@@ -159,9 +161,34 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, renv execEnv, s
 		return err
 	}
 
-	expected, err := discoverFiles(probe, g.listCommand, renv)
+	listCmd := g.listCommand
+	if qs.subfile {
+		listCmd = "bash list-tests.sh"
+	}
+
+	expected, err := discoverFiles(probe, listCmd, renv)
 	if err != nil {
 		return err
+	}
+
+	if qs.subfile {
+		prefix := r.subfile.dominantPath + "::"
+		wholeCount, caseCount := 0, 0
+		for _, id := range expected {
+			if id == r.subfile.dominantPath {
+				return fmt.Errorf("sub-file discovery emitted bare dominant file %q", id)
+			}
+
+			if strings.HasPrefix(id, prefix) {
+				caseCount++
+			} else {
+				wholeCount++
+			}
+		}
+
+		if wholeCount == 0 || caseCount < 2 {
+			return fmt.Errorf("sub-file discovery emitted %d whole files and %d cases; want >=1 whole and >=2 cases", wholeCount, caseCount)
+		}
 	}
 
 	if qs.playwrightSetup && slices.Contains(expected, "tests/auth.setup.js") {
@@ -170,6 +197,9 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, renv execEnv, s
 
 	buildRunID := fmt.Sprintf("gc-%s-%s", r.name, strings.ReplaceAll(qs.name, " ", "-"))
 	machineScript := g.queueMachineScript
+	if qs.subfile {
+		machineScript = g.subfile.queueMachineScript
+	}
 	switch {
 	case qs.killMachine0:
 		machineScript = spliceQueueFlags(machineScript, "--lease-ttl 10s --max-batch 1")
@@ -274,6 +304,12 @@ func checkQueue(dir string, r runner, g guide, qs queueScenario, renv execEnv, s
 
 	if code, out := renv.host().shell(final, g.queueMergeScript, "", map[string]string{"PATH": renv.path}); code != 0 {
 		return fmt.Errorf("merge exited %d\n%s", code, out)
+	}
+
+	if qs.subfile {
+		if err := verifySubfileTimings(filepath.Join(final, ".bunpo", "timings.json"), r.subfile.dominantPath, []string{r.subfile.skippedID}); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -393,12 +429,23 @@ func runKilledMachineScenario(dir string, machineDirs []string, script string, r
 }
 
 func prepareQueueSuite(dir string, r runner, g guide, qs queueScenario, fixtures string) error {
-	baseScenario := scenario{decoys: qs.decoys, noTests: qs.noTests}
+	baseScenario := scenario{decoys: qs.decoys, noTests: qs.noTests, subfile: qs.subfile}
 	if err := prepareSuite(dir, r, g, baseScenario, fixtures); err != nil {
 		return err
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "run-batch.sh"), []byte(g.queueBatchScript), 0o755); err != nil {
+	batchScript := g.queueBatchScript
+	if qs.subfile {
+		batchScript = g.subfile.queueBatchScript
+		if !qs.keepFailing && r.subfile != nil {
+			p := filepath.Join(dir, filepath.FromSlash(r.subfile.dominantPath))
+			if err := os.WriteFile(p, []byte(r.subfile.dominantPassBody), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "run-batch.sh"), []byte(batchScript), 0o755); err != nil {
 		return err
 	}
 
@@ -575,6 +622,11 @@ func verifyQueueAccepted(serverURL, buildID string, expected []string, r runner,
 		case qs.keepFailing && tv.Test == r.testID(r.failing):
 			if tv.State != "failed" || accepted != 1 {
 				return fmt.Errorf("failing file %s: state=%s accepted=%d; want failed, 1",
+					tv.Test, tv.State, accepted)
+			}
+		case qs.subfile && r.subfile != nil && tv.Test == r.subfile.skippedID:
+			if tv.State != "skipped" || accepted != 1 {
+				return fmt.Errorf("skipped sub-file case %s: state=%s accepted=%d; want skipped, 1",
 					tv.Test, tv.State, accepted)
 			}
 		default:

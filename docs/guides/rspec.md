@@ -268,6 +268,179 @@ jobs:
           key: bunpo-timings-${{ github.run_id }}-${{ github.run_attempt }}
 ```
 
+## Splitting a dominant file
+
+When Bunpō warns that one spec file takes longer than `total / machines`,
+you can split that file into individual RSpec example IDs (`file::[1:1]`)
+while keeping every other spec file whole. Bunpō rejects mixing a whole file
+and an example from the same file in one run, so discovery drops the dominant
+file from the file list and appends its examples instead. Both static
+splitting and `--queue` accept the mixed list. RSpec example IDs are
+positional (`[1:2:4]`), so adding or removing examples earlier in a split file
+shifts later IDs until the five-sample median refills.
+
+Edit `split_files` in the discovery helper below to name your slow spec files.
+
+Save this helper as `list-tests.sh`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+split_files=("spec/slow_spec.rb")
+
+all_files=$(find spec -name '*_spec.rb')
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  f="${f#./}"
+  skip=0
+  for s in "${split_files[@]}"; do
+    if [ "$f" = "$s" ]; then
+      skip=1
+      break
+    fi
+  done
+  if [ "$skip" -eq 0 ]; then
+    printf '%s\n' "$f"
+  fi
+done <<< "$all_files"
+
+tmp_json=$(mktemp)
+trap 'rm -f "$tmp_json"' EXIT
+bundle exec rspec --dry-run --format json --out "$tmp_json" -- "${split_files[@]}" >/dev/null
+ruby -rjson -e '
+  JSON.parse(File.read(ARGV[0])).fetch("examples").each do |ex|
+    raw_id = ex.fetch("id").delete_prefix("./")
+    m = raw_id.match(/\A(.+)(\[\d+(?::\d+)*\])\z/)
+    raise "unexpected RSpec example id: #{ex.fetch("id")}" unless m
+    puts "#{m[1]}::#{m[2]}"
+  end
+' "$tmp_json"
+```
+
+RSpec's built-in JSON formatter writes each example's exact ID and duration
+without extra gems. Both helpers parse `id` rather than `file_path` so
+examples included via `it_behaves_like` stay keyed to the spec file that
+includes them. The helper below turns `rspec.json` into per-example times for
+split files and file totals for unsplit files.
+
+Save this helper as `bunpo_rspec_times.rb`:
+
+```ruby
+#!/usr/bin/env ruby
+require "json"
+
+assigned_path, json_path, out_path = ARGV
+split_files = {}
+File.readlines(assigned_path, chomp: true).each do |line|
+  file, sel = line.split("::", 2)
+  split_files[file] = true if sel
+end
+
+data = JSON.parse(File.read(json_path))
+agg = {}
+data.fetch("examples").each do |ex|
+  raw_id = ex.fetch("id").delete_prefix("./")
+  m = raw_id.match(/\A(.+)(\[\d+(?::\d+)*\])\z/)
+  raise "unexpected RSpec example id: #{ex.fetch("id")}" unless m
+  file, sel = m[1], m[2]
+  key = split_files[file] ? "#{file}::#{sel}" : file
+
+  cur = (agg[key] ||= [0.0, false, false])
+  cur[0] += [ex.fetch("run_time").to_f, 0.0].max
+  case ex.fetch("status")
+  when "passed"
+    cur[2] = true
+  when "pending"
+    # Pending/skipped examples stay untimed unless another example in the same key passed.
+  else
+    cur[1] = true
+  end
+end
+
+tmp = "#{out_path}.tmp"
+File.open(tmp, "w") do |f|
+  agg.keys.sort.each do |key|
+    dur, failed, passed = agg[key]
+    if failed
+      f.puts "#{key} -"
+    elsif !passed
+      f.puts "#{key} skip"
+    else
+      f.puts "#{key} #{(dur * 1000).round}"
+    end
+  end
+end
+File.rename(tmp, out_path)
+```
+
+Replace the `Run this machine's tests` script with:
+
+```bash
+bash list-tests.sh | bunpo split --index "$INDEX" --total "$TOTAL" > mine.txt
+args=()
+while IFS= read -r id; do
+  [ -n "$id" ] && args+=("${id/::/}")
+done < mine.txt
+
+# Given no files, RSpec would run the whole suite.
+if [ "${#args[@]}" -eq 0 ]; then
+  bunpo record --index "$INDEX"
+  exit 0
+fi
+
+status=0
+rm -f rspec.json bunpo-times.txt
+bundle exec rspec --format progress --format json --out rspec.json -- "${args[@]}" || status=$?
+if [ -f rspec.json ]; then
+  ruby bunpo_rspec_times.rb mine.txt rspec.json bunpo-times.txt
+  bunpo record --format lines --index "$INDEX" bunpo-times.txt
+elif [ "$status" -eq 0 ]; then
+  echo "rspec wrote no rspec.json" >&2
+  exit 1
+fi
+exit "$status"
+```
+
+Update `Verify the assignment` to pipe the same list:
+
+```bash
+bash list-tests.sh | bunpo verify
+```
+
+For live-queue mode, replace `run-batch.sh` with:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+args=()
+while IFS= read -r id; do
+  [ -n "$id" ] && args+=("${id/::/}")
+done < "$BUNPO_TESTS_FILE"
+
+# Given no files, RSpec would run the whole suite.
+if [ "${#args[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+status=0
+rm -f rspec.json bunpo-times.txt
+bundle exec rspec --format progress --format json --out rspec.json -- "${args[@]}" || status=$?
+if [ -f rspec.json ]; then
+  ruby bunpo_rspec_times.rb "$BUNPO_TESTS_FILE" rspec.json bunpo-times.txt
+fi
+exit "$status"
+```
+
+And update `Run tests from the live queue` to pipe `list-tests.sh` with `--format lines`:
+
+```bash
+bash list-tests.sh |
+  bunpo --queue "$BUNPO_QUEUE_URL" --build "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+    --index "$INDEX" --total "$TOTAL" --format lines --report bunpo-times.txt -- bash run-batch.sh
+```
+
 ## If something fails
 
 - **`record` says files were not assigned to this machine.** The runner ran

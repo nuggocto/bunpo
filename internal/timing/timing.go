@@ -378,17 +378,31 @@ func validateEntry(id string, e Entry, run int64) error {
 	return nil
 }
 
-// validID reports whether id is already in canonical POSIX form: non-empty,
-// valid UTF-8, slash-separated with no empty, "." or ".." components, no
-// backslashes or control separators, and no leading Windows drive. Kept here
-// to preserve the one-way dependency from split to timing.
+// validID reports whether id is already in canonical POSIX form (either a
+// file path or file::selector): non-empty, valid UTF-8, no NUL/CR/LF; the file
+// part is slash-separated with no empty, "." or ".." components, no
+// backslashes, and no leading Windows drive, while any selector after the
+// first "::" is non-empty and preserved verbatim. Kept here to preserve the
+// one-way dependency from split to timing.
 func validID(id string) bool {
-	if id == "" || !utf8.ValidString(id) || strings.ContainsAny(id, "\x00\r\n\\") {
+	if id == "" || !utf8.ValidString(id) || strings.ContainsAny(id, "\x00\r\n") {
+		return false
+	}
+
+	if file, sel, isCase := strings.Cut(id, "::"); isCase {
+		return sel != "" && validFilePath(file)
+	}
+
+	return validFilePath(id)
+}
+
+func validFilePath(p string) bool {
+	if p == "" || strings.Contains(p, `\`) {
 		return false
 	}
 
 	first := true
-	for part := range strings.SplitSeq(id, "/") {
+	for part := range strings.SplitSeq(p, "/") {
 		if part == "" || part == "." || part == ".." {
 			return false
 		}

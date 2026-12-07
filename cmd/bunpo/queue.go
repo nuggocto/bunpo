@@ -74,6 +74,7 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 	fs.Var(&reportPaths, "report", "test report path written by the command (repeatable, required in worker mode)")
 	format := fs.String("format", "junit", `"junit" for JUnit XML, or "lines" for two-column timings`)
 	fileFrom := fs.String("file-from", "file", `where JUnit reports keep each test's file: "file", "classname" or "suite"`)
+	caseFrom := fs.String("case-from", "", `match JUnit test cases in split files as file::name ("name" only, requires --format junit)`)
 	prefix := fs.String("path-prefix", "", "directory to put before every path in the reports")
 	leaseTTL := fs.Duration("lease-ttl", time.Duration(queue.DefaultLeaseTTLMS)*time.Millisecond, "lease TTL duration (minimum enforced by server)")
 	buildTimeout := fs.Duration("build-timeout", time.Duration(queue.DefaultBuildTimeoutMS)*time.Millisecond, "build deadline duration")
@@ -206,6 +207,10 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		return fs.fail(`--format must be "junit" or "lines"`)
 	case !ok:
 		return fs.fail(`--file-from must be "file", "classname" or "suite"`)
+	case *caseFrom != "" && *caseFrom != "name":
+		return fs.fail(`--case-from must be "name"`)
+	case *caseFrom != "" && *format != "junit":
+		return fs.fail(`--case-from can only be used with --format junit`)
 	case *leaseTTL <= 0 || leaseTTL.Milliseconds() <= 0:
 		return fs.fail("--lease-ttl must be positive")
 	case *buildTimeout <= 0 || buildTimeout.Milliseconds() <= 0:
@@ -219,6 +224,9 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 	}
 
 	if *prefix != "" {
+		if _, _, isCase := split.SplitCaseID(*prefix); isCase {
+			return fs.fail(`invalid --path-prefix: must not contain "::"`)
+		}
 		if _, err := split.Canonical(*prefix, pathStyle()); err != nil {
 			return fs.fail("invalid --path-prefix: %v", err)
 		}
@@ -283,7 +291,13 @@ func cmdQueue(queueURL string, args []string, stdin io.Reader, stdout io.Writer,
 		machineIdx = &v
 	}
 
-	opts := reportOptions{format: *format, src: src, prefix: *prefix}
+	opts := reportOptions{
+		format:     *format,
+		src:        src,
+		caseFrom:   *caseFrom,
+		prefix:     *prefix,
+		splitFiles: splitFileSet(ids),
+	}
 	verdict, err := queuerunner.Run(ctx, queuerunner.RunConfig{
 		Client:       client,
 		BuildID:      *buildID,

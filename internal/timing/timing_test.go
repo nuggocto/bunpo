@@ -280,3 +280,34 @@ func assertFile(t *testing.T, got, want timing.File) {
 		}
 	}
 }
+
+func TestSubFileTimingsAndMergeOverlap(t *testing.T) {
+	// Historical file entry and new case entries may coexist in timings.json
+	// while a repo transitions a dominant file to sub-file splitting.
+	base := timing.File{
+		Run: 1,
+		Tests: map[string]timing.Entry{
+			"tests/slow.py": {Samples: []int64{10_000}, LastSeen: 1},
+		},
+	}
+
+	merged, err := timing.Merge(base, "run-2", []timing.Report{
+		{"tests/slow.py::test_a": {Timed: true, MS: 4_000}},
+		{"tests/slow.py::test_b": {Timed: true, MS: 6_000}},
+	})
+	if err != nil {
+		t.Fatalf("Merge transition failed: %v", err)
+	}
+	if _, err := timing.Encode(merged); err != nil {
+		t.Fatalf("Encode mixed historical timings failed: %v", err)
+	}
+
+	// Mixing a whole file and a case from that file in the SAME merge run must fail.
+	_, err = timing.Merge(base, "run-3", []timing.Report{
+		{"tests/slow.py": {Timed: true, MS: 10_000}},
+		{"tests/slow.py::test_a": {Timed: true, MS: 4_000}},
+	})
+	if !errors.Is(err, timing.ErrInvalidReport) {
+		t.Fatalf("Merge overlap error = %v; want ErrInvalidReport", err)
+	}
+}
