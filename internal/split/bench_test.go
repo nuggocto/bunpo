@@ -8,7 +8,7 @@ import (
 	"github.com/nuggocto/bunpo/internal/split"
 )
 
-// BenchmarkSplit checks the budget in PROJECT.md: under one second for
+// BenchmarkSplit checks the performance budget: under one second for
 // 50,000 tests.
 func BenchmarkSplit(b *testing.B) {
 	const tests = 50_000

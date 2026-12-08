@@ -1,8 +1,8 @@
 # The Bunpō book
 
-This book describes the code as it is today. [PROJECT.md](../PROJECT.md) holds
-the plan and the specification. Update the book whenever a change alters
-behavior, architecture, setup or operation.
+This book describes Bunpō's design, rules, and implementation as they stand
+today. Update it whenever a change alters behavior, architecture, setup or
+operation.
 
 ## Status
 
@@ -770,9 +770,8 @@ The test count also protects suites with very fast files. Without it, every
 file recorded at 0 ms would land on machine 0, because that machine's load
 never rises above the others.
 
-PROJECT.md's worked example has files of 9, 7, 6, 5, 4 and 3 minutes on two
-machines. The split gives 9 + 5 + 3 to one and 7 + 6 + 4 to the other, 17
-minutes each.
+The worked example has files of 9, 7, 6, 5, 4 and 3 minutes on two machines.
+The split gives 9 + 5 + 3 to one and 7 + 6 + 4 to the other, 17 minutes each.
 
 Schedulers call this method longest processing time first. On identical
 machines its largest load is at most four thirds of the best possible split of
@@ -827,7 +826,7 @@ version 2:
   retry. Version 1 caches (which forbid `merged_runs`) decode cleanly as having
   no merged runs and upgrade to version 2 on the next `merge`. Because `v0.1.x`
   binaries read only version 1, any branch still pinned to `v0.1.x` that
-  restores a cache written by `v0.2.0` fails with `timing file version 2`;
+  restores a cache written by `v0.2.0` or later fails with `timing file version 2`;
   upgrade every branch sharing the cache or bump the cache key prefix.
 - `samples` holds up to five recent durations in milliseconds, oldest first.
   It stays empty for a test that has been seen but has never fully passed.

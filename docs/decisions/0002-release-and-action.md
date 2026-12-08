@@ -5,9 +5,9 @@ Date: 2026-11-21. Status: accepted.
 ## Context
 
 Teams adopt Bunpō by downloading it at the start of every CI run, so the
-release must be small, verifiable and the same on every machine. PROJECT.md
-also asks for a GitHub Action that "exposes split, plan, record, merge and
-verify as steps".
+release must be small, verifiable and the same on every machine. The initial
+plan also called for a GitHub Action exposing `split`, `plan`, `record`,
+`merge`, and `verify` as steps.
 
 ## Decision
 

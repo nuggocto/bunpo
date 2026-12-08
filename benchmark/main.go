@@ -398,11 +398,10 @@ dealt out evenly; later runs use the merged timings.
 - **Wall** is the whole pytest process, including its setup. On this machine,
   pytest with one empty test takes %s, the fixed cost on every machine.
 
-The ratio is slowest over fastest among machines with files. PROJECT.md
-requires a predicted ratio of at most 1.10 on its declared benchmark, here
-the Many files suite. It is a target for that benchmark, not a promise for
-every suite: the Tight suite below shows where longest-first dealing falls
-short.
+The ratio is slowest over fastest among machines with files. The target
+predicted ratio is at most 1.10 on the declared benchmark, here the Many files
+suite. It is a target for that benchmark, not a promise for every suite: the
+Tight suite below shows where longest-first dealing falls short.
 `, time.Now().Format("2006-01-02"), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runs, ms(setup))
 }
 

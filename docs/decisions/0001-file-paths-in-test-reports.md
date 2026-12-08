@@ -16,9 +16,8 @@ the first build keep that path in different places:
 | RSpec | `file` attribute, by default, written as `./spec/...` |
 | Playwright | only in `classname` and the suite name, relative to `testDir` |
 
-PROJECT.md says Bunpō never guesses a file from a class name. A runner can
-also run more files than it was given: Vitest treats file arguments as
-substring patterns.
+Bunpō never guesses a file from a class name. A runner can also run more files
+than it was given: Vitest treats file arguments as substring patterns.
 
 ## Decision
 
@@ -52,7 +51,7 @@ substring patterns.
   marker, and a wrong guess would record timings under the wrong paths with
   no error.
 - **Read a class name as a path whenever there is no `file` attribute.** That
-  is exactly the guessing PROJECT.md rules out: for pytest's default report it
+  is exactly the guessing Bunpō rules out: for pytest's default report it
   would turn `tests.sub.test_a` into a path that does not exist.
 - **Accept extra files with a warning.** `merge` would then fail on the
   duplicate in a later job, far from the cause.

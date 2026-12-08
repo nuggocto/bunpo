@@ -46,7 +46,7 @@ func TestSplit(t *testing.T) {
 		wantLoads  []int64
 	}{
 		{
-			// From PROJECT.md. Splitting by name gives 22 and 12.
+			// Worked example from docs/book.md. Splitting by name gives 22 and 12.
 			name: "worked example",
 			ids:  []string{"a.py", "b.py", "c.py", "d.py", "e.py", "f.py"},
 			durations: map[string]int64{
@@ -251,8 +251,8 @@ func TestPlanWarnings(t *testing.T) {
 	}
 }
 
-// TestDigestEncoding pins the digest bytes from PROJECT.md. Changing them
-// needs a new AlgorithmVersion.
+// TestDigestEncoding pins the digest bytes documented in docs/book.md. Changing
+// them needs a new AlgorithmVersion.
 func TestDigestEncoding(t *testing.T) {
 	p := mustSplit(t, inventory(t, "b.py", "a.py"), map[string]int64{"a.py": 10, "b.py": 0}, 2)
 

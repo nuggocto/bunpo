@@ -218,7 +218,7 @@ start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/release
 
 - Vitest guide now passes the test list through `BUNPO_TESTS_FILE=mine.txt` instead of an environment variable containing every path, avoiding Linux's 128 KiB per-variable limit on large suites.
 - Renamed the GitHub Action from `Bunpō` to `Bunpo` in `action.yml` for ASCII searchability, and documented passing `with: version` when pinning the Action to a commit SHA.
-- Updated `PROJECT.md` with a verified comparison against `split_tests` and `split-test`, and updated `docs/book.md` to match current behavior.
+- Updated project documentation with a verified comparison against `split_tests` and `split-test`, and updated `docs/book.md` to match current behavior.
 
 ### Added
 
@@ -262,7 +262,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Core split engine (`internal/split`): canonical repository-relative identifiers with POSIX/Windows path rules and collision detection, deterministic longest-first integer-only dealing with test-count tie-breaking, and SHA-256 split digests.
 - Timing file engine (`internal/timing`): strict versioned JSON (`encoding/json/v2`), integer half-up median over the last 5 samples, order-independent `Merge` that keeps failed files seen without recording their time, and pruning after 30 unseen runs.
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
-- Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
+- Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, and developer guide (`docs/book.md`).
 
 [v0.3.0]: https://github.com/nuggocto/bunpo/compare/v0.2.2...v0.3.0
 [v0.2.2]: https://github.com/nuggocto/bunpo/compare/v0.2.1...v0.2.2

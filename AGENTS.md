@@ -12,15 +12,14 @@
 
 ## Project
 
-- `PROJECT.md` is the specification. Its "Core rules" are requirements, not
-  suggestions. Read the relevant section before changing behavior.
+- `docs/book.md` and `docs/queue-protocol.md` hold the design, rules, and
+  protocol specification. Read the relevant section before changing behavior.
 - Limits and safeguards already listed there (report size bounds, `os.Root`,
   path-collision checks) are approved scope, not speculative complexity.
 - Go code uses the standard library only. The Cloudflare Worker in `worker/`
   has no runtime dependencies; its dev tools are pinned in
   `worker/package.json` and `worker/package-lock.json`. Do not add a
   dependency without asking.
-- Change `PROJECT.md` only when the user agrees to change the plan.
 
 ## Branches, commits and PRs
 
@@ -31,12 +30,11 @@
   from `shrek` if it does not exist) and target `shrek`. Check that the PR includes no unrelated commits.
 - Use `username-puss-in-boots` only when the user explicitly requests an experiment.
 - Do not commit, push, open, or merge a PR unless requested.
-- Never refer to work by its roadmap label ("Phase 2", "a 0.2.0 item") in
-  commit messages, PR titles or descriptions, or code comments. Roadmap
-  labels are planning labels in `PROJECT.md` and mean nothing to someone
-  reading the history or the code. Describe the change or the missing
-  behavior instead. Release versions are fine in release commits and the
-  changelog.
+- Never refer to work by a planning or roadmap label ("Phase 2", "a 0.2.0 item") in
+  commit messages, PR titles or descriptions, or code comments. Those labels
+  mean nothing to someone reading the history or the code. Describe the change
+  or the missing behavior instead. Release versions are fine in release commits
+  and the changelog.
 - Use conventional commit messages and PR titles: `fix: summary` or `fix(scope): summary`. Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Use the affected package or area as the scope when helpful.
 
 ## General Principles
@@ -68,7 +66,7 @@
   changes and pass on real bugs, so leave them out.
 - Test actual implementation, do not duplicate logic into tests.
   An independent reference oracle, such as the brute-force optimal solver
-  in PROJECT.md, is not duplication.
+  in `internal/split`, is not duplication.
 
 ## Deterministic Simulation Testing (DST)
 

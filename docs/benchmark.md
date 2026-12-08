@@ -10,11 +10,10 @@ dealt out evenly; later runs use the merged timings.
 - **Wall** is the whole pytest process, including its setup. On this machine,
   pytest with one empty test takes 134 ms, the fixed cost on every machine.
 
-The ratio is slowest over fastest among machines with files. PROJECT.md
-requires a predicted ratio of at most 1.10 on its declared benchmark, here
-the Many files suite. It is a target for that benchmark, not a promise for
-every suite: the Tight suite below shows where longest-first dealing falls
-short.
+The ratio is slowest over fastest among machines with files. The target
+predicted ratio is at most 1.10 on the declared benchmark, here the Many files
+suite. It is a target for that benchmark, not a promise for every suite: the
+Tight suite below shows where longest-first dealing falls short.
 
 ## Many files
 
@@ -102,4 +101,4 @@ digest, stdout write, and atomic manifest write):
 - **`v0.1.0` full CLI:** 0.16 to 0.26 s (0.185 to 0.264 s on Intel Core Ultra 9 288V, 8 cores; an independent run measured 0.20 to 0.25 s).
 - **`v0.0.7` full CLI (same machine):** 0.213 to 0.285 s.
 
-All runs are well under the 1-second budget in `PROJECT.md`.
+All runs are well under the 1-second budget.

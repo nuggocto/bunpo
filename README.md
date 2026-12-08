@@ -94,10 +94,11 @@ and a standalone Go binary (`bunpo-server`, in memory or persisted with
 `--data`).
 
 If your CI machines are identical and start together (or on fork pull requests
-without repository secrets), stick with `bunpo split` and `bunpo verify`.
-Dynamic batching starts the test runner once per batch instead of once per
-machine. Use `--queue` when runners differ in speed (such as x64 alongside
-ARM64), start minutes apart behind CI queues, or can be killed mid-run.
+without repository secrets), stick with `bunpo split` and `bunpo verify` (add
+`--speeds` for mixed runners with known fixed speed ratios such as x64 alongside
+ARM64). Dynamic batching starts the test runner once per batch instead of once
+per machine. Use `--queue` when runner speeds drift unpredictably, machines
+start minutes apart behind CI queues, or spot runners can be killed mid-run.
 
 See [docs/cli.md](docs/cli.md), [docs/self-hosting.md](docs/self-hosting.md),
 and [docs/queue-protocol.md](docs/queue-protocol.md) for setup and limits.
@@ -116,7 +117,6 @@ and [docs/queue-protocol.md](docs/queue-protocol.md) for setup and limits.
 - [docs/trials/](docs/trials/): local and GitHub Actions trials on real suites.
 - [CHANGELOG.md](CHANGELOG.md): release history.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
-- [PROJECT.md](PROJECT.md): the specification and the roadmap.
 
 ## Development
 
