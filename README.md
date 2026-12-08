@@ -34,6 +34,7 @@ workflow:
 - [C#](docs/guides/csharp.md)
 - [Flutter and Dart](docs/guides/dart.md)
 - [Go](docs/guides/go.md)
+- [Swift and iOS](docs/guides/swift.md)
 
 In GitHub Actions, one step installs Bunpō:
 

@@ -355,6 +355,14 @@ func TestRecordRealReports(t *testing.T) {
 			fast:   "example.com/sample/pkg/fast",
 			fails:  "example.com/sample/pkg/sub/fails",
 		},
+
+		{
+			runner: "swift",
+			flags:  []string{"--file-from", "classname"},
+			files:  []string{"SampleTests.FailsTests", "SampleTests.FastTests", "SampleTests.SkipsTests", "SampleTests.SlowTests"},
+			fast:   "SampleTests.FastTests",
+			fails:  "SampleTests.FailsTests",
+		},
 	}
 
 	for _, tc := range tests {

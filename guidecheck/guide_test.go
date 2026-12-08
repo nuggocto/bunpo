@@ -187,3 +187,91 @@ func TestGoHelperMatchesDogfood(t *testing.T) {
 		t.Fatal("docs/guides/go.md tool/bunpo_times.go differs from scripts/bunpo_times.go")
 	}
 }
+
+// TestSwiftXcodeWorkflowSyntax extracts the Xcode iOS workflow from
+// docs/guides/swift.md and verifies its bash steps and embedded Python
+// snippets parse cleanly.
+func TestSwiftXcodeWorkflowSyntax(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "docs", "guides", "swift.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const header = "\n## iOS and macOS apps (Xcode)\n"
+	_, rest, ok := strings.Cut(string(data), header)
+	if !ok {
+		t.Fatal("docs/guides/swift.md missing iOS and macOS apps (Xcode) section")
+	}
+
+	ym := yamlBlock.FindStringSubmatch(rest)
+	if ym == nil {
+		t.Fatal("docs/guides/swift.md iOS section missing YAML workflow")
+	}
+
+	yamlText := ym[1]
+	if !bashDefault.MatchString(yamlText) {
+		t.Fatal("iOS workflow does not set defaults.run.shell to bash")
+	}
+
+	// Extract every multi-line `        run: |\n` block (10-space body indent).
+	var blocks []string
+	lines := strings.Split(yamlText, "\n")
+	for i := 0; i < len(lines); i++ {
+		if lines[i] != "        run: |" {
+			continue
+		}
+
+		var b strings.Builder
+		for i++; i < len(lines); i++ {
+			line := lines[i]
+			if line == "" {
+				b.WriteByte('\n')
+				continue
+			}
+
+			if !strings.HasPrefix(line, "          ") {
+				i--
+				break
+			}
+
+			b.WriteString(strings.TrimPrefix(line, "          "))
+			b.WriteByte('\n')
+		}
+
+		blocks = append(blocks, b.String())
+	}
+
+	if len(blocks) != 2 {
+		t.Fatalf("found %d multi-line run blocks in iOS workflow; want 2 (build and test)", len(blocks))
+	}
+
+	for idx, body := range blocks {
+		cmd := exec.Command("bash", "-n")
+		cmd.Stdin = strings.NewReader(body)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("iOS workflow run block %d bash syntax error: %v\n%s", idx, err, out)
+		}
+
+		// Verify any embedded python3 <<'PY' heredoc compiles cleanly too.
+		restBody := body
+		for {
+			_, afterStart, found := strings.Cut(restBody, "<<'PY'\n")
+			if !found {
+				break
+			}
+
+			pyCode, afterEnd, closed := strings.Cut(afterStart, "\nPY\n")
+			if !closed {
+				t.Fatalf("iOS workflow run block %d has unclosed <<'PY' heredoc", idx)
+			}
+
+			pyCmd := exec.Command("python3", "-c", "import ast, sys; ast.parse(sys.stdin.read())")
+			pyCmd.Stdin = strings.NewReader(pyCode)
+			if out, err := pyCmd.CombinedOutput(); err != nil {
+				t.Fatalf("iOS workflow run block %d Python syntax error: %v\n%s", idx, err, out)
+			}
+
+			restBody = afterEnd
+		}
+	}
+}

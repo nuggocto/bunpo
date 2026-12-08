@@ -10,10 +10,12 @@ Both static mode (`split`, `plan`, `record`, `merge`, `verify`) and the
 self-hosted live queue (`--queue`, `--status`, `bunpo-server`, the Cloudflare
 Worker in `worker/`, and the shared dashboard) are implemented. A tag builds
 release binaries for `bunpo` and `bunpo-server`, `action.yml` installs `bunpo`
-in GitHub Actions, [runner guides](guides/) cover thirteen test runners, and
+in GitHub Actions, [runner guides](guides/) cover fourteen test runners, and
 [CI guides](ci/) cover six CI platforms beyond GitHub Actions. Bunpō's own CI splits its tests through all of it, and an external
 GitHub Actions trial ran from the Playwright guide alone
-([docs/trials/2026-11-22-souhib-github-actions-trial.md](trials/2026-11-22-souhib-github-actions-trial.md)).
+([docs/trials/2026-11-22-souhib-github-actions-trial.md](trials/2026-11-22-souhib-github-actions-trial.md)),
+and the Xcode iOS build-once workflow was verified on GitHub Actions `macos-latest`
+([docs/trials/2026-12-08-ios-xcode-github-actions-trial.md](trials/2026-12-08-ios-xcode-github-actions-trial.md)).
 The website is live at [bunpo.org](https://bunpo.org).
 
 ## How it fits in CI
@@ -600,6 +602,7 @@ where to look. Bunpō never guesses a file from a class name on its own.
 | C# | `JunitXml.TestLogger` (`LogFilePath=.../{assembly}.junit.xml`) merged into `junit.xml` | `--filter "(FullyQualifiedName~Ns.Class.&FullyQualifiedName!~.Ns.Class.)"` joined with `\|` | `--file-from classname` |
 | Flutter and Dart | `package:test` JSON reporter (`--file-reporter=json:...` / `flutter test --machine`) converted by `tool/bunpo_times.dart` (excludes passing `loadSuite` times so one-time compiler startup in the first concurrent wave does not skew per-file weights; still fails the file on load error) | file arguments | `--format lines` |
 | Go | `go test -count=1 -json` piped to `tool/bunpo_times.go` (package-level `Elapsed`; `-count=1` avoids ~0 ms cached results) | full import paths (`{{.ImportPath}}`) | `--format lines` |
+| Swift and iOS | `swift test --parallel --xunit-output xunit.xml` merged with `xunit-swift-testing.xml` (folding nested `Target.Outer.Inner` to `Target.Outer`); Xcode apps extract `.xcresult` via `xcresulttool` | anchored `--filter "^(Target\.Suite\|...)/"` (`xcodebuild -only-testing:Target/Class` for apps) | `--file-from classname` (`--format lines` for Xcode) |
 
 Vitest's guide uses an inline reporter and `--format lines` instead of JUnit
 because Vitest's JUnit report counts only test bodies and leaves out
@@ -1131,7 +1134,7 @@ Run larger sweeps with `BUNPO_SIM_COUNT=5000 go test -count=1 -run '^TestSim$' .
 [docs/queue-protocol.md](queue-protocol.md) specify the design and wire
 protocol.
 
-Golden tests read the real pytest, Jest, Vitest, Playwright, RSpec, `bun test`, Minitest, Cypress, PHPUnit, Java/Maven, C#/xUnit, Dart, and Go reports (JUnit XML via `TestGolden`, two-column `bunpo-times.txt` via `TestGoldenLines`).
+Golden tests read the real pytest, Jest, Vitest, Playwright, RSpec, `bun test`, Minitest, Cypress, PHPUnit, Java/Maven, C#/xUnit, Dart, Go, and Swift reports (JUnit XML via `TestGolden`, two-column `bunpo-times.txt` via `TestGoldenLines`).
 They check the reviewed totals exactly, and also facts that survive
 regeneration: four files, the failing one marked failed, the slow one at
 least 150 ms. The command tests run `record` on the same reports and check

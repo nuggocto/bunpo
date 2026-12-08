@@ -25,6 +25,7 @@ PHPUNIT_SHA256=2223380a477aef6b2ad4dc87d587710bbb608d53f027f2b0210e35cf246c6e72
 MAVEN_IMAGE=maven:3.9.16-eclipse-temurin-21-noble
 DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.404-noble
 DART_IMAGE=dart:3.14.2-sdk
+SWIFT_IMAGE=swift:6.4.3-noble
 
 here=$(cd "$(dirname "$0")" && pwd)
 # A fixed path keeps home directories out of absolute paths in the reports.
@@ -55,8 +56,10 @@ keep_lines() {
 
 docker_run() {
 	local runner=$1 image=$2 script=$3
+	shift 3
 	mkdir -p "$work/.home"
 	docker run --rm --init --entrypoint "" \
+		"$@" \
 		-u "$(id -u):$(id -g)" \
 		-e "HOME=$work/.home" \
 		-v "$work:$work" \
@@ -248,4 +251,32 @@ if want go; then
 	go test -count=1 -json example.com/sample/pkg/fast example.com/sample/pkg/slow example.com/sample/pkg/sub/fails example.com/sample/pkg/sub/skips \
 		| go run tool/bunpo_times.go bunpo-times.txt >/dev/null || true
 	keep_lines go
+fi
+
+if want_container swift; then
+	prepare swift
+	# The Swift fixture has no external dependencies, so --network=none avoids
+	# creating bridge interfaces while keeping the container offline.
+	docker_run swift "$SWIFT_IMAGE" \
+		'swift test --parallel --xunit-output xunit.xml >/dev/null 2>&1 || true
+		xmls=()
+		for f in xunit.xml xunit-swift-testing.xml; do
+			[ -f "$f" ] && xmls+=("$f")
+		done
+		if [ "${#xmls[@]}" -gt 0 ]; then
+			{
+				printf "<testsuites>\n"
+				for f in "${xmls[@]}"; do
+					sed -E \
+						-e "s/^<\?xml[^?]*\?>//" \
+						-e "s|<testsuites[^>]*/>||g" \
+						-e "s|<testsuites[^>]*>||g" \
+						-e "s|</testsuites>||g" \
+						-e "s/classname=\"([^\"\.]+\\.[^\"\.]+)\\.[^\"]*\"/classname=\"\\1\"/g" "$f"
+				done
+				printf "</testsuites>\n"
+			} > report.xml
+		fi' \
+		--network=none
+	keep swift
 fi

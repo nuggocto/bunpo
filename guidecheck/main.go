@@ -340,6 +340,21 @@ test.describe("nested", () => {
 			"pkg/slowextra/decoy_test.go":    goTest("slowextra"),
 		},
 	},
+
+	{
+		name: "swift", image: "swift:6.4.3-noble",
+		testDir: "Tests", failing: "Tests/SampleTests/Sub/FailsTests.swift", reportFile: "junit.xml",
+		holdPath: "Tests/SampleTests/A00HoldTests.swift",
+		holdBody: "import Foundation\nimport Testing\n\n@Suite struct A00HoldTests {\n    @Test func hold() {\n        if let m = ProcessInfo.processInfo.environment[\"BUNPO_KILL_MARKER\"], !m.isEmpty {\n            try? \"started\".write(toFile: m, atomically: true, encoding: .utf8)\n            Thread.sleep(forTimeInterval: 20)\n        }\n    }\n}\n",
+		killPath: "Tests/SampleTests/ZzKillTests.swift",
+		killBody: "#if canImport(Glibc)\nimport Glibc\n#elseif canImport(Darwin)\nimport Darwin\n#endif\nimport Testing\n\n@Suite struct ZzKillTests {\n    @Test func killRunner() {\n        kill(0, SIGKILL)\n    }\n}\n",
+		pathToID: swiftPathToSuite,
+		decoys: map[string]string{
+			"Tests/SampleTests/FastTestsExtra.swift": "import Testing\n\n@Suite struct FastTestsExtra {\n    @Test func decoy() { #expect(true) }\n}\n",
+			"Tests/SampleTests/OuterTests.swift":     "import Testing\n\n@Suite struct OuterTests {\n    @Test func outer() { #expect(true) }\n    @Suite struct Inner {\n        @Test func inner() { #expect(true) }\n    }\n}\n",
+			"Tests/SampleTests/LegacyXCTests.swift":  "import XCTest\n\nfinal class LegacyXCTests: XCTestCase {\n    func testLegacy() { XCTAssertTrue(true) }\n}\n",
+		},
+	},
 }
 
 func jsTest(imports string) string {
@@ -452,6 +467,11 @@ func goPathToPkg(path string) string {
 
 func goTest(pkg string) string {
 	return "package " + pkg + "\n\nimport \"testing\"\n\nfunc TestDecoy(t *testing.T) {}\n"
+}
+
+func swiftPathToSuite(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), ".swift")
+	return "SampleTests." + base
 }
 
 // helperScript is a named helper file extracted from a guide's

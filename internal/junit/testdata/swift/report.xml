@@ -1,0 +1,24 @@
+<testsuites>
+
+
+
+<testsuite name="TestResults" errors="0" tests="0" failures="0" time="0.0">
+</testsuite>
+
+
+
+  <testsuite name="TestResults" errors="0" tests="6" failures="1" skipped="1" time="0.151937852">
+    <testcase classname="SampleTests.FailsTests" name="fails()" time="0.000986027" >
+      <failure message="Expectation failed: 1 == 2 (error)" />
+    </testcase>
+    <testcase classname="SampleTests.FailsTests" name="passes()" time="0.000382957" />
+    <testcase classname="SampleTests.FastTests" name="one()" time="0.000309359" />
+    <testcase classname="SampleTests.FastTests" name="two()" time="0.000218452" />
+    <testcase classname="SampleTests.SkipsTests" name="passes()" time="0.000300711" />
+    <testcase classname="SampleTests.SkipsTests" name="skipped()" >
+      <skipped>example</skipped>
+    </testcase>
+    <testcase classname="SampleTests.SlowTests" name="waits()" time="0.1509288" />
+  </testsuite>
+
+</testsuites>

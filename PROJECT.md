@@ -33,7 +33,7 @@ meant to run on a team's own infrastructure.
   (`ci_split_tests`), or skip verification and multi-run medians (`split_tests`,
   `split-test`). None combine integer-only determinism, failure-time exclusion,
   assignment verification, manifest-checked recording, and real-runner tested
-  guides across thirteen runners and six CI platforms.
+  guides across fourteen runners and six CI platforms.
 - **CI vendors keep it to themselves.** CircleCI and Depot offer splitting inside
   their own platforms. Teams on GitHub Actions or self-hosted runners have nothing
   built in.
@@ -400,14 +400,8 @@ tradeoffs:
 
 ## Roadmap
 
-### `0.3.0` — Swift and iOS
-
-- A Swift and iOS guide, tested on a real app: `swift test` for Swift
-  packages, which writes xUnit XML itself, and `xcodebuild -only-testing` for
-  apps, with JUnit from a converter such as `xcbeautify`. macOS runners cost
-  far more than Linux ones, so the savings are real, but each machine also
-  builds the app, so the guide builds once and shares the build with every
-  machine.
+The Swift and iOS guide is complete. Future work will be driven by real-world
+usage.
 
 ## Name, domain and mascot
 

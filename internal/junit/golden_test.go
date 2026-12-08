@@ -32,6 +32,7 @@ func TestGolden(t *testing.T) {
 		{"phpunit", junit.FileAttribute, "tests/FastTest.php", "tests/SlowTest.php", "tests/Sub/FailsTest.php", "tests/Sub/SkipsTest.php"},
 		{"java", junit.Classname, "com.example.FastTest", "com.example.SlowTest", "com.example.sub.FailsTest", "com.example.sub.SkipsTest"},
 		{"csharp", junit.Classname, "Sample.FastTests", "Sample.SlowTests", "Sample.Sub.FailsTests", "Sample.Sub.SkipsTests"},
+		{"swift", junit.Classname, "SampleTests.FastTests", "SampleTests.SlowTests", "SampleTests.FailsTests", "SampleTests.SkipsTests"},
 	}
 
 	for _, tc := range tests {
