@@ -1,7 +1,7 @@
 ---
 tags: [go, project, product, bunpo, ci, testing, test-splitting, cli, developer-tools]
 created: 2026-11-11
-updated: 2026-12-07
+updated: 2026-12-08
 status: active
 license: Apache-2.0
 domain: bunpo.org
@@ -18,7 +18,7 @@ idle. Bunpō remembers how long each file took, deals them out longest first in
 whole milliseconds, and fails the build if two machines ever saw different lists
 or timings.
 
-**Current release:** `v0.2.2` (see [CHANGELOG.md](CHANGELOG.md) for shipped
+**Current release:** `v0.3.0` (see [CHANGELOG.md](CHANGELOG.md) for shipped
 features and [docs/book.md](docs/book.md) for the current implementation).
 
 **License and model:** Apache-2.0, free and open source forever. No paid SaaS, no

@@ -3,6 +3,18 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [v0.3.0] - 2026-12-08
+
+### Upgrading from v0.2.2
+
+- No CLI, `timings.json`, manifest, plan, run report, or queue protocol format changes. Together with `v0.2.1` (per-machine speed factors) and `v0.2.2` (sub-file `file::selector` splitting), this release completes the `0.3.0` milestone.
+
+### Added
+
+- [Swift and iOS guide](docs/guides/swift.md) covering both Swift packages (`swift test --parallel --xunit-output` in static and live-queue modes, supporting Swift Testing `@Suite`, `XCTestCase`, and nested suites) and Xcode iOS/macOS apps (build-once `xcodebuild build-for-testing` with `tar`-archived build products, `-enumerate-tests`, `bunpo plan`, parallel `macos-latest` `xcodebuild test-without-building -only-testing:` shards, `xcrun xcresulttool get test-results tests`, and `ubuntu-latest` `bunpo verify` / `bunpo merge`).
+- Swift 6 golden test fixture (`internal/junit/testdata/swift/`) generated from `swift:6.4.3-noble` and verified by `TestGolden/swift`, `TestRecordRealReports/swift`, and all 11 static and live-queue `guidecheck` scenarios (including prefix decoys, nested `@Suite` folding, mixed `XCTestCase` + Swift Testing, killed machines, and `SIGKILL` tests), plus `TestSwiftXcodeWorkflowSyntax` for the Xcode workflow blocks.
+- Live GitHub Actions trial record for the Xcode iOS build-once workflow on `macos-latest` (Xcode 26.6) in [docs/trials/2026-12-08-ios-xcode-github-actions-trial.md](docs/trials/2026-12-08-ios-xcode-github-actions-trial.md).
+
 ## [v0.2.2] - 2026-12-07
 
 ### Upgrading from v0.2.1
@@ -252,6 +264,7 @@ First release with cross-compiled binaries, checksums, GitHub Action, runner gui
 - Table-driven tests, 2,000-seed property tests, a brute-force optimal solver oracle verifying the 4/3 makespan bound, fuzzing for timing decoding, and a 50,000-test benchmark.
 - Go 1.27 module with pinned `staticcheck` and `govulncheck` tools, GitHub Actions CI, specification (`PROJECT.md`), and developer guide (`docs/book.md`).
 
+[v0.3.0]: https://github.com/nuggocto/bunpo/compare/v0.2.2...v0.3.0
 [v0.2.2]: https://github.com/nuggocto/bunpo/compare/v0.2.1...v0.2.2
 [v0.2.1]: https://github.com/nuggocto/bunpo/compare/v0.2.0...v0.2.1
 [v0.2.0]: https://github.com/nuggocto/bunpo/compare/v0.1.4...v0.2.0
