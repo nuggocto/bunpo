@@ -144,12 +144,12 @@ func runVector(t *testing.T, vec vectorFile) {
 
 		for _, ev := range events {
 			// Round-trip every emitted event through JSON to ensure clean wire serialization.
-			raw, encErr := queue.EncodeEvent(ev)
+			raw, encErr := encodeEvent(ev)
 			if encErr != nil {
 				t.Fatalf("step %d: encode event: %v", i, encErr)
 			}
 
-			decoded, decErr := queue.DecodeEvent(raw)
+			decoded, decErr := decodeEvent(raw)
 			if decErr != nil {
 				t.Fatalf("step %d: decode event: %v", i, decErr)
 			}

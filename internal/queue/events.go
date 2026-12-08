@@ -2,7 +2,6 @@ package queue
 
 import (
 	"cmp"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -88,21 +87,6 @@ type ExpiredData struct {
 // FinalizedData is the payload of a finalized event.
 type FinalizedData struct {
 	Reason string `json:"reason"`
-}
-
-// EncodeEvent marshals one event deterministically.
-func EncodeEvent(ev Event) ([]byte, error) {
-	return json.Marshal(ev, json.Deterministic(true))
-}
-
-// DecodeEvent strictly decodes one event.
-func DecodeEvent(data []byte) (Event, error) {
-	var ev Event
-	if err := json.Unmarshal(data, &ev, json.RejectUnknownMembers(true)); err != nil {
-		return Event{}, fmt.Errorf("decode event: %w", err)
-	}
-
-	return ev, nil
 }
 
 // Apply transitions s by one persisted event. Apply is pure with respect to

@@ -19,7 +19,7 @@ import (
 const noFileHint = `turn on file paths in your runner's JUnit report:
   pytest:     -o junit_family=xunit1
   Jest:       jest-junit with addFileAttribute: "true"
-  Vitest:     junit reporter with addFileAttribute: true
+  Vitest:     use the Vitest guide's inline reporter with --format lines (or junit reporter with addFileAttribute: true)
   Playwright: run bunpo record with --file-from classname --path-prefix <testDir>`
 
 var fileSources = map[string]junit.Source{

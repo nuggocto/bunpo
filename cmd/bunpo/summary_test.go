@@ -478,4 +478,43 @@ func TestQueueStatusStepSummaryAndFlaky(t *testing.T) {
 		}
 		assertContains(t, stderr, "report-1.json")
 	})
+
+	t.Run("status escapes control characters in problem paths", func(t *testing.T) {
+		srv, wc, _ := newTestQueueServer(t, nil, 0)
+		ctx := context.Background()
+		escPath := "tests/esc\x1b[31m.py"
+		if _, err := wc.Init(ctx, queue.InitCommand{
+			BuildID:       "b-esc-1",
+			RunnerID:      "r0",
+			Config:        queue.Config{Machines: 1, LeaseTTLMS: 10_000, BuildTimeoutMS: 60_000, MaxAttempts: 1, MaxBatch: 5},
+			Tests:         []string{escPath},
+			PredictionsMS: []*int64{nil},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		lease, err := wc.Lease(ctx, "b-esc-1", queue.LeaseCommand{RunnerID: "r0", RequestID: "req-0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wc.Report(ctx, "b-esc-1", queue.ReportCommand{
+			RunnerID: "r0", LeaseID: lease.LeaseID,
+			Results: []queue.ReportResult{{
+				AttemptID: lease.Attempts[0].AttemptID, TestIndex: 0, Generation: 1,
+				Outcome: queue.OutcomeFailed,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		code, _, stderr := bunpoEnv(t, map[string]string{
+			"BUNPO_QUEUE_READ_TOKEN": e2eReadTok,
+		}, "", "--queue", srv.URL, "--build", "b-esc-1", "--status", "--dir", t.TempDir())
+		if code != 1 {
+			t.Fatalf("esc status: code=%d; want 1\n%s", code, stderr)
+		}
+		if strings.ContainsRune(stderr, '\x1b') {
+			t.Fatalf("stderr contains raw ESC byte:\n%q", stderr)
+		}
+		assertContains(t, stderr, `failed: "tests/esc\x1b[31m.py"`)
+	})
 }

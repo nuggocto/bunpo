@@ -388,7 +388,7 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 		st.BuildID, st.Verdict, st.Counts.Passed, st.Counts.Skipped, st.Counts.Failed, st.Counts.Unresolved, st.Counts.Pending, st.Counts.Leased)
 
 	for _, c := range st.Conflicts {
-		con.warn("init conflict from runner %s: %s", c.RunnerID, c.Reason)
+		con.warn("init conflict from runner %s: %s", safePath(c.RunnerID), safePath(c.Reason))
 	}
 
 	if st.ConflictsTruncated {
@@ -396,7 +396,7 @@ func runQueueStatus(ctx context.Context, client *queueapi.Client, buildID, dir s
 	}
 
 	for _, p := range st.Problems {
-		con.warn("%s: %s (attempts: %d)", p.State, p.Test, p.Generation)
+		con.warn("%s: %s (attempts: %d)", p.State, safePath(p.Test), p.Generation)
 	}
 
 	if line := stderrFlakyLine(res.Flaky); line != "" {

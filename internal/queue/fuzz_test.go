@@ -16,7 +16,7 @@ func FuzzEventReplay(f *testing.F) {
 		Tests:         []string{"a.py"},
 		PredictionsMS: []*int64{int64Ptr(100)},
 	}); err == nil {
-		if raw, err := queue.EncodeEvent(evs[0]); err == nil {
+		if raw, err := encodeEvent(evs[0]); err == nil {
 			f.Add(raw)
 		}
 	}
@@ -38,7 +38,7 @@ func FuzzEventReplay(f *testing.F) {
 				continue
 			}
 
-			ev, err := queue.DecodeEvent(line)
+			ev, err := decodeEvent(line)
 			if err != nil {
 				continue
 			}

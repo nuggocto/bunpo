@@ -2,11 +2,25 @@ package queue_test
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/nuggocto/bunpo/internal/queue"
 )
+
+func encodeEvent(ev queue.Event) ([]byte, error) {
+	return json.Marshal(ev, json.Deterministic(true))
+}
+
+func decodeEvent(data []byte) (queue.Event, error) {
+	var ev queue.Event
+	if err := json.Unmarshal(data, &ev, json.RejectUnknownMembers(true)); err != nil {
+		return queue.Event{}, fmt.Errorf("decode event: %w", err)
+	}
+
+	return ev, nil
+}
 
 func cloneState(t testing.TB, s *queue.State) *queue.State {
 	t.Helper()
