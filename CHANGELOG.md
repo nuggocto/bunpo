@@ -3,6 +3,24 @@
 All notable changes to Bunpō are recorded here. Release binaries and checksums
 start at `v0.0.3` on [GitHub Releases](https://github.com/nuggocto/bunpo/releases).
 
+## [v0.3.1] - 2026-12-08
+
+### Upgrading from v0.3.0
+
+- No CLI flag, `timings.json`, manifest, plan, run report, or queue protocol format changes.
+
+### Fixed
+
+- Escape control characters in `--queue --status` problem paths and init-conflict warnings using the same `safePath` formatting as static mode.
+- Update the `bunpo record` missing-file JUnit hint for Vitest to point to the Vitest guide's inline reporter with `--format lines`, keeping `addFileAttribute: true` as the JUnit fallback.
+
+### Changed
+
+- Move test-only `EncodeEvent` and `DecodeEvent` helpers out of `internal/queue`'s exported API into `internal/queue` test helpers.
+- Drop the unused `version` field from private `worker/package.json`.
+- Build `Dockerfile` in CI's `build` job so Docker packaging stays verified.
+- Remove `PROJECT.md` and clean up references across documentation and tests.
+
 ## [v0.3.0] - 2026-12-08
 
 ### Upgrading from v0.2.2
